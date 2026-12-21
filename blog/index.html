@@ -190,6 +190,25 @@
         <section>
           <div class="posts-list">
 
+            <a class="post-card" href="linesigil-unbreakable-2026">
+              <h2 class="post-title">LINESIGIL (UNBR Bucharest 2026) — Round Keys in the DEX Line Number Table</h2>
+              <p class="post-meta">
+                <span>rev • Android</span>
+                <span>UNBR Bucharest 2026</span>
+                <span>Challenge by Alexandru Hossu</span>
+              </p>
+              <div class="post-tags">
+                <span class="tag">Android</span>
+                <span class="tag">DEX</span>
+                <span class="tag">Debug Info</span>
+                <span class="tag">APK Signing Block</span>
+                <span class="tag">jadx</span>
+              </div>
+              <p class="post-excerpt">
+                DEX files keep a line number table for every method so that stack traces can point at source lines — and code can read its own line numbers at runtime through <code>Throwable.getStackTrace()</code>. This CTF challenge builds its round keys that way. The app decrypts a 16-byte block out of its own APK with a ten-round AES-like cipher and compares the SHA-256 of the result with the unlock code. Each round key is the line number of one of ten identical <code>Probe.here()</code> calls, XORed with a keystream from the APK's v2 signing digest and a salt. The salt and the encrypted block sit in a custom pair in the APK Signing Block, which signature verification skips. jadx hides the line numbers by default, and the smali lists the cases in reverse.
+              </p>
+            </a>
+
             <a class="post-card" href="nextjs-react2shell-malware">
               <h2 class="post-title">Next.js React2Shell — Reverse Engineering the Post-Exploitation Malware</h2>
               <p class="post-meta">

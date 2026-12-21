@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+
+    <title>LINESIGIL (UNBR Bucharest 2026) — Round Keys in the DEX Line Number Table</title>
+    <meta name="description" content="Writeup for LINESIGIL (UNBR Bucharest 2026) — recover the line numbers of ten identical calls from the DEX, pull the salt and target out of a custom APK Signing Block pair, and derive the round keys from the v2 signing digest to decrypt the hashed block">
+    <meta property="og:title" content="LINESIGIL (UNBR Bucharest 2026) — Round Keys in the DEX Line Number Table" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content="article" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+
+    <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/jpeg" href="../avatar.jpg">
+
+    <style>
+      :root {
+        --bg: #121212;
+        --fg: #e0e0e0;
+        --accent: #61dafb;
+        --border: #333;
+        --muted: #a0a0a0;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: 'Work Sans', sans-serif;
+        line-height: 1.6;
+      }
+
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+
+      .wrapper {
+        max-width: 768px;
+        margin: 0 auto;
+        padding: 2rem 1rem 3rem;
+      }
+
+      .site-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 3rem;
+      }
+      .site-title { font-weight: 700; font-size: 1.5rem; color: var(--fg); }
+      .site-logo { height: 48px; width: 48px; border-radius: 50%; object-fit: cover; }
+
+      .post { max-width: 768px; margin: 0 auto; }
+
+      .post-header h1 { margin: 0 0 0.5rem; font-size: 2rem; font-weight: 500; }
+      .post-subtitle { margin: 0 0 0.75rem; opacity: 0.8; font-size: 1rem; }
+      .post-meta {
+        margin: 0 0 1.5rem;
+        font-size: 0.9rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      .post-tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+      .tag {
+        font-size: 0.75rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255,255,255,0.02);
+      }
+
+      .post-toc {
+        margin: 2rem 0;
+        padding: 1rem 1.25rem;
+        border-radius: 0.75rem;
+        border: 1px solid var(--border);
+        background: #181818;
+      }
+      .post-toc-title {
+        margin: 0 0 0.5rem;
+        font-size: 0.95rem;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        opacity: 0.8;
+      }
+      .post-toc ul { margin: 0; padding-left: 1.25rem; font-size: 0.95rem; }
+      .post-toc li { margin: 0.1rem 0; }
+
+      section + section { margin-top: 2rem; }
+      h2 { font-size: 1.4rem; margin-bottom: 0.5rem; font-weight: 500; }
+      h3 { font-size: 1.15rem; margin-bottom: 0.4rem; font-weight: 500; }
+      p { margin: 0 0 0.9rem; }
+      ul, ol { padding-left: 1.25rem; margin-top: 0; margin-bottom: 0.9rem; }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        font-size: 0.9rem;
+        background: rgba(255,255,255,0.04);
+        padding: 0.15rem 0.3rem;
+        border-radius: 0.25rem;
+      }
+
+      pre {
+        margin: 0 0 1.25rem;
+        padding: 0.85rem 1rem;
+        background: #0b0b0b;
+        border-radius: 0.5rem;
+        border: 1px solid #1f1f1f;
+        overflow-x: auto;
+      }
+      pre code { background: transparent; padding: 0; }
+
+      .note {
+        padding: 0.75rem 1rem;
+        border-radius: 0.5rem;
+        border: 1px solid var(--border);
+        background: #181818;
+        font-size: 0.92rem;
+        margin-bottom: 1rem;
+      }
+
+      .back-link { margin: 0 0 2rem; font-size: 0.95rem; }
+
+      .site-footer {
+        border-top: 1px solid var(--border);
+        margin-top: 3rem;
+        padding-top: 1rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .site-footer p { margin: 0; font-size: 0.9rem; opacity: 0.6; }
+    </style>
+  </head>
+  <body>
+    <div class="wrapper">
+
+      <header class="site-header">
+        <a href="/" class="site-title">Alexandru Hossu</a>
+        <img src="../avatar.jpg" alt="Logo" class="site-logo">
+      </header>
+
+      <article class="post">
+        <p class="back-link">← <a href="/blog/">Back to blog</a></p>
+
+        <header class="post-header">
+          <h1>LINESIGIL (UNBR Bucharest 2026) — Round Keys in the DEX Line Number Table</h1>
+          <p class="post-subtitle">
+            An unlock screen with one text field. The code it accepts is the SHA-256 of a 16-byte block the
+            app decrypts out of its own APK. The round keys come from two places the default jadx view leaves
+            out — the line numbers of ten identical method calls, and the APK Signing Block, where a custom
+            pair in the same block as the v2 signature holds a salt and the encrypted block.
+          </p>
+          <p class="post-meta">
+            <span>rev • Android</span>
+            <span>UNBR Bucharest 2026</span>
+            <span>Challenge by Alexandru Hossu</span>
+          </p>
+          <div class="post-tags">
+            <span class="tag">Android</span>
+            <span class="tag">DEX</span>
+            <span class="tag">Debug Info</span>
+            <span class="tag">APK Signing Block</span>
+            <span class="tag">jadx</span>
+          </div>
+        </header>
+
+        <nav class="post-toc">
+          <p class="post-toc-title">On this page</p>
+          <ul>
+            <li><a href="#setup">Challenge setup</a></li>
+            <li><a href="#verify">Step 1 — what the app compares</a></li>
+            <li><a href="#cipher">Step 2 — the cipher</a></li>
+            <li><a href="#lines">Step 3 — ten calls, ten line numbers</a></li>
+            <li><a href="#block">Step 4 — the APK Signing Block</a></li>
+            <li><a href="#solve">Step 5 — solve.py</a></li>
+            <li><a href="#hint">A hint that asks for half the code</a></li>
+          </ul>
+        </nav>
+
+        <section id="setup">
+          <h2>Challenge setup</h2>
+          <p>The handout is one file, <code>quietvault.apk</code>, 16,929 bytes. Package <code>com.quietvault</code>, minSdk 26, targetSdk 34, signed with an Android Debug certificate.</p>
+          <p>The only screen holds a title, a text field hinted <code>Enter 32-char hex unlock code</code>, a Verify button and a result line that reads <code>ACCESS GRANTED</code> or <code>ACCESS DENIED</code> (or <code>ERROR</code>, if the app cannot read its own APK). The flag is the accepted code wrapped as <code>CTF{...}</code>.</p>
+          <p>The DEX holds ten classes. Most of them are <code>MainActivity</code>, its three anonymous inner classes and the generated <code>R</code> classes. The three that do the work are <code>Verifier</code>, <code>RoundTable</code> and <code>Probe</code>.</p>
+          <p>D8 compiled it in debug mode (the marker reads <code>"compilation-mode":"debug"</code>), and the DEX keeps line numbers, though no parameter or local names.</p>
+        </section>
+
+        <section id="verify">
+          <h2>Step 1 — what the app compares</h2>
+          <p>The click handler trims the input, reads the app's own APK from <code>getApplicationInfo().sourceDir</code> on a background thread and passes both to <code>Verifier.verifyFlag</code>. jadx 1.5.7, default options:</p>
+          <pre><code>static boolean verifyFlag(byte[] bArr, String str) {
+    byte[] bArrHexToBytes = hexToBytes(str);
+    if (bArrHexToBytes == null || bArrHexToBytes.length != 32) {
+        return false;
+    }
+    byte[] bArrExtractV2Digest = extractV2Digest(bArr);
+    byte[] bArrExtractPairValue = extractPairValue(bArr, ID_SIGIL);
+    if (bArrExtractV2Digest == null || bArrExtractPairValue == null || bArrExtractPairValue.length != 32) {
+        return false;
+    }
+    byte[] bArrCopyOfRange = Arrays.copyOfRange(bArrExtractPairValue, 0, BLOCK_SIZE);
+    byte[] bArrCopyOfRange2 = Arrays.copyOfRange(bArrExtractPairValue, BLOCK_SIZE, 32);
+    int[] iArrDeriveKeystream = deriveKeystream(bArrExtractV2Digest, bArrCopyOfRange);
+    for (int i = 9; i &gt;= 0; i--) {
+        bArrCopyOfRange2 = addRoundKey(invSubBytes(invPermute(invMixColumns(bArrCopyOfRange2))), RoundTable.key(i) ^ iArrDeriveKeystream[i]);
+    }
+    try {
+        return Arrays.equals(MessageDigest.getInstance("SHA-256").digest(bArrCopyOfRange2), bArrHexToBytes);
+    } catch (NoSuchAlgorithmException e) {
+        return false;
+    }
+}</code></pre>
+          <p><code>hexToBytes</code> returns <code>null</code> on an odd length or a character that is not hex, and the result has to be 32 bytes, so the code is 64 hex characters.</p>
+          <p><code>extractV2Digest</code> and <code>extractPairValue</code> both read the APK Signing Block — jadx shows <code>ID_SIGIL</code> as <code>1280525387</code>, which is <code>0x4C53444B</code>.</p>
+          <p>The pair value is 32 bytes. The first 16 go into <code>deriveKeystream</code> together with the v2 digest. The last 16 go through ten inverse rounds, from 9 down to 0, each keyed with <code>RoundTable.key(i) ^ keystream[i]</code>.</p>
+          <p>The decrypted block is hashed, and the hash is compared with the input. The input never goes through the cipher at all.</p>
+          <p>The code is the SHA-256 of a 16-byte preimage that only exists once the decryption has run. There is nothing to invert — the job is to run the same decryption outside the app.</p>
+          <p>That takes three things: the cipher and its tables, the ten values <code>RoundTable.key</code> returns, and the two inputs from the signing block.</p>
+        </section>
+
+        <section id="cipher">
+          <h2>Step 2 — the cipher</h2>
+          <p>Each inverse round is <code>invMixColumns</code>, <code>invPermute</code>, <code>invSubBytes</code> and <code>addRoundKey</code>, in that order. The shape is AES on a single 16-byte block — its own S-box, and a byte permutation in place of ShiftRows.</p>
+          <p>The mix matrices are the AES ones, rows of <code>{2, 3, 1, 1}</code> and of <code>{14, 11, 13, 9}</code>, and <code>gmul</code> reduces by 27 — <code>0x1B</code>, the low byte of the AES polynomial <code>0x11B</code>. A round key is a 32-bit integer, and <code>expandKey</code> spreads it over the block:</p>
+          <pre><code>private static byte[] addRoundKey(byte[] bArr, int i) {
+    byte[] bArrExpandKey = expandKey(i);
+    byte[] bArr2 = new byte[BLOCK_SIZE];
+    for (int i2 = 0; i2 &lt; BLOCK_SIZE; i2++) {
+        bArr2[i2] = (byte) (bArr[i2] ^ bArrExpandKey[i2]);
+    }
+    return bArr2;
+}
+
+private static byte[] expandKey(int i) {
+    byte[] bArr = {(byte) (i &gt;&gt;&gt; 24), (byte) (i &gt;&gt;&gt; BLOCK_SIZE), (byte) (i &gt;&gt;&gt; 8), (byte) i};
+    byte[] bArr2 = new byte[BLOCK_SIZE];
+    for (int i2 = 0; i2 &lt; BLOCK_SIZE; i2++) {
+        bArr2[i2] = (byte) ((((i2 * 158) + (i2 / 4)) &amp; 255) ^ bArr[i2 % 4]);
+    }
+    return bArr2;
+}</code></pre>
+          <p>Each byte of the key word is XORed with a fixed constant per position — <code>(i * 158 + i / 4) &amp; 255</code>, where 158 is <code>0x9E</code>.</p>
+          <p>The forward <code>subBytes</code>, <code>permute</code> and <code>mixColumns</code> are in the DEX too, and nothing calls them. The target was encrypted at build time — the app only ever decrypts.</p>
+          <p>The tables can be copied out of jadx, with two catches. <code>SBOX</code> and <code>INV_SBOX</code> are <code>byte[]</code>, so jadx prints every value above 127 as a negative number — 146 shows up as <code>-110</code>.</p>
+          <p>And jadx replaces literals that match a constant field of the class with that field's name, which gives:</p>
+          <pre><code>private static final int[] PERM = {14, 6, 5, 11, 9, 1, ROUNDS, 13, 3, 2, 12, 8, 0, 7, 15, 4};
+private static final int[] INV_PERM = {12, 5, 9, 8, 15, 2, 1, 13, 11, 4, 6, 3, ROUNDS, 7, 0, 14};</code></pre>
+          <p><code>ROUNDS</code> is 10. The <code>(byte) (i &gt;&gt;&gt; BLOCK_SIZE)</code> in <code>expandKey</code> is the same substitution, a shift by 16 that has nothing to do with the block size. <code>--no-replace-consts</code> turns it off.</p>
+        </section>
+
+        <section id="lines">
+          <h2>Step 3 — ten calls, ten line numbers</h2>
+          <p><code>RoundTable.key</code> in the default jadx output:</p>
+          <pre><code>static int key(int i) {
+    switch (i) {
+        case 0:
+            return Probe.here();
+        case 1:
+            return Probe.here();
+        case 2:
+            return Probe.here();
+        case 3:
+            return Probe.here();
+        case 4:
+            return Probe.here();
+        case 5:
+            return Probe.here();
+        case 6:
+            return Probe.here();
+        case 7:
+            return Probe.here();
+        case 8:
+            return Probe.here();
+        case 9:
+            return Probe.here();
+        default:
+            return 0;
+    }
+}</code></pre>
+          <p>Ten cases, ten identical lines. <code>Probe.here()</code> is a single line as well:</p>
+          <pre><code>static int here() {
+    return new Throwable().getStackTrace()[1].getLineNumber();
+}</code></pre>
+          <p>Frame 0 is <code>here</code> itself and frame 1 is its caller, so each case returns the source line of its own call.</p>
+          <p>In a DEX that number lives in the method's <code>debug_info_item</code> — the position table that maps code offsets to lines. Stack traces on Android are built from it, and every tool that disassembles the DEX reads it too.</p>
+          <p>jadx prints it as comments with <code>--add-debug-lines</code>:</p>
+          <pre><code>/* 5 */         static int key(int i) {
+                    switch (i) {
+                        case 0:
+/* 231 */                   return Probe.here();
+                        case 1:
+/* 386 */                   return Probe.here();
+                        case 2:
+/* 503 */                   return Probe.here();
+                        case 3:
+/* 709 */                   return Probe.here();
+                        case 4:
+/* 851 */                   return Probe.here();
+                        case 5:
+/* 1045 */                  return Probe.here();
+                        case 6:
+/* 1172 */                  return Probe.here();
+                        case 7:
+/* 1369 */                  return Probe.here();
+                        case 8:
+/* 1570 */                  return Probe.here();
+                        case 9:
+/* 1759 */                  return Probe.here();
+                        default:
+/* 1761 */                  return 0;
+                    }
+                }</code></pre>
+          <p>A ten-case switch whose last line is 1761. <code>RoundTable.java</code> was padded with blank lines to put each call on a chosen line, and the <code>return 0</code> after the switch landed at the end.</p>
+          <p>The smali has the same numbers as <code>.line</code> directives, but the case bodies sit in the bytecode in reverse — the first one in the file is case 9. The top of <code>key</code> in baksmali 2.5.2 output (<code>baksmali disassemble classes.dex -o smali_out</code>):</p>
+          <pre><code>.method static key(I)I
+    .registers 1
+
+    .line 6
+    packed-switch p0, :pswitch_data_38
+
+    .line 1761
+    const/4 p0, 0x0
+
+    return p0
+
+    .line 1759
+    :pswitch_5
+    invoke-static {}, Lcom/quietvault/Probe;-&gt;here()I
+
+    move-result p0
+
+    return p0
+
+    .line 1570
+    :pswitch_a
+    invoke-static {}, Lcom/quietvault/Probe;-&gt;here()I
+
+    move-result p0
+
+    return p0</code></pre>
+          <p>And the bottom, with the last two bodies and the switch payload:</p>
+          <pre><code>    .line 386
+    :pswitch_2d
+    invoke-static {}, Lcom/quietvault/Probe;-&gt;here()I
+
+    move-result p0
+
+    return p0
+
+    .line 231
+    :pswitch_32
+    invoke-static {}, Lcom/quietvault/Probe;-&gt;here()I
+
+    move-result p0
+
+    return p0
+
+    nop
+
+    :pswitch_data_38
+    .packed-switch 0x0
+        :pswitch_32
+        :pswitch_2d
+        :pswitch_28
+        :pswitch_23
+        :pswitch_1e
+        :pswitch_19
+        :pswitch_14
+        :pswitch_f
+        :pswitch_a
+        :pswitch_5
+    .end packed-switch
+.end method</code></pre>
+          <p>baksmali names each label after its code offset. The payload lists <code>:pswitch_32</code> first — the body at code unit <code>0x32</code>, line 231, the last one in the file.</p>
+          <p>apktool 3.0.3 numbers labels in file order instead. The same body becomes <code>:pswitch_9</code> there — still first in the payload.</p>
+          <p>Two <code>.line</code> values are not keys — 6 belongs to the <code>packed-switch</code> and 1761 to the default <code>return</code>. The other ten, read from the top of the file, are the right numbers in the wrong order. The order that counts is the payload's, case 0 to case 9:</p>
+          <pre><code>LINES = [231, 386, 503, 709, 851, 1045, 1172, 1369, 1570, 1759]</code></pre>
+        </section>
+
+        <section id="block">
+          <h2>Step 4 — the APK Signing Block</h2>
+          <p>The v2 and v3 signature schemes keep their signatures in an APK Signing Block, between the last ZIP entry and the central directory. Finding it starts from the end of the file.</p>
+          <p>The EOCD gives the central directory offset. The 16 bytes right before the central directory are the magic <code>APK Sig Block 42</code>, and the 8 bytes before the magic are the block size. Inside is a list of ID-value pairs — each with a 64-bit length in front.</p>
+          <p>In <code>quietvault.apk</code> the block runs from 12,288 to 16,428 and holds four pairs — v2 (<code>0x7109871A</code>), v3 (<code>0xF05368C0</code>), verity padding (<code>0x42726577</code>), and a 32-byte pair with the ID <code>0x4C53444B</code>.</p>
+          <p>The last one sits right before the block's footer, <code>hexdump -C -s 16336 -n 112 quietvault.apk</code>:</p>
+          <pre><code>00003fd0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+00003fe0  00 00 00 00 00 00 00 00  24 00 00 00 00 00 00 00  |........$.......|
+00003ff0  4b 44 53 4c 6a 04 c8 15  05 68 05 58 7c 7e a0 5a  |KDSLj....h.X|~.Z|
+00004000  03 50 fc ee 40 8e 81 32  fb 6f 22 be 3e 3d 75 f1  |.P..@..2.o".&gt;=u.|
+00004010  5d 1c c8 1b 24 10 00 00  00 00 00 00 41 50 4b 20  |]...$.......APK |
+00004020  53 69 67 20 42 6c 6f 63  6b 20 34 32 50 4b 01 02  |Sig Block 42PK..|
+00004030  00 00 00 00 00 00 08 00  00 00 21 00 82 24 02 73  |..........!..$.s|
+00004040</code></pre>
+          <p>At <code>0x3fe8</code> the pair length, <code>0x24</code>, covers the 4-byte ID and 32 bytes of value. IDs are stored little-endian, so <code>0x4C53444B</code> reads <code>KDSL</code> on disk.</p>
+          <p>After the value come the block size again, <code>0x1024</code>, the magic and <code>PK 01 02</code> — the start of the central directory. Salt and target are the 32 bytes after <code>KDSL</code>, 16 each. <code>strings -a -t d quietvault.apk | grep -E "KDSL|APK Sig Block"</code> picks up the ID, joined to the first salt byte, <code>j</code> for <code>0x6a</code>:</p>
+          <pre><code>  16368 KDSLj
+  16412 APK Sig Block 42PK</code></pre>
+          <p>The extra pair does not break the signatures. The v2 and v3 schemes sign the ZIP entries, the central directory and the EOCD — not the signing block itself.</p>
+          <p>They also hash the EOCD as if its central directory offset pointed at the start of the block, so a pair added after signing leaves both valid. Verifiers skip IDs they do not know, and <code>apksigner verify -v quietvault.apk</code> passes:</p>
+          <pre><code>Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1</code></pre>
+          <div class="note">
+            Channel-packaging tools such as Walle and VasDolly use the same space to stamp a distribution channel into an APK that is already signed. Walle's ID is <code>0x71777777</code>.
+          </div>
+          <p>The other input is the v2 digest, and <code>extractV2Digest</code> does not walk the v2 pair's structure. The method reads a length at offset 24 of the pair value and the digest right after it, at 28.</p>
+          <p>The six 32-bit fields it ignores are the length prefixes of the signer list, the signer, the signed data, the digest list and the first digest record — and that record's algorithm ID.</p>
+          <p>The algorithm is <code>0x0103</code>, RSASSA-PKCS1-v1_5 with SHA2-256, so the digest is 32 bytes — the v2 content digest, which is not a SHA-256 of the file.</p>
+          <p>The signed sections are cut into 1 MiB chunks, every chunk is hashed with a prefix, and the chunk hashes are hashed together with a prefix of their own. Reading the stored value is simpler than recomputing it, and a recomputation per the scheme gives the same <code>e5a6a6b1...</code>.</p>
+          <p>The digest also binds the keys to the APK. A patched build has to be signed again, which stores a new digest and with it a new keystream. apksigner also rebuilds the signing block without the <code>0x4C53444B</code> pair, so <code>verifyFlag</code> returns false before it decrypts anything. A patched app that prints the preimage has to carry the original digest, salt and target itself.</p>
+          <p><code>deriveKeystream</code> hashes digest, salt and a one-byte counter, starting from 0, until it has at least 40 bytes (two SHA-256 outputs), and reads ten big-endian words. Round key <code>i</code> is <code>LINES[i] ^ ks[i]</code>.</p>
+          <p>Every line number is below 2,048, so it only touches the low 11 bits of its round key, and the rest comes from the hash. Ten of them are still far too many bits to guess, though.</p>
+        </section>
+
+        <section id="solve">
+          <h2>Step 5 — solve.py</h2>
+          <p>The constants in the script were copied by hand — the ten line numbers, and from jadx <code>SBOX</code>, <code>INV_PERM</code>, the inverse mix matrix, <code>0x9E</code>, <code>0x1B</code> and the two pair IDs. Digest, salt and target come from the APK at run time, and <code>INV_SBOX</code> is rebuilt from <code>SBOX</code>.</p>
+          <pre><code>#!/usr/bin/env python3
+# solve.py &lt;quietvault.apk&gt;
+import hashlib, struct, sys
+
+# RoundTable.key(0..9), from jadx --add-debug-lines (or .line in the smali, in switch order)
+LINES = [231, 386, 503, 709, 851, 1045, 1172, 1369, 1570, 1759]
+
+# Verifier.SBOX from jadx, as unsigned bytes
+SBOX = bytes.fromhex(
+    "089236e7bf5c8d6cf1b0dcc65049ae3b"
+    "bb944cc5fb737a3ae13d3fa4eaedd854"
+    "17211e2a147dab05556fd5df680e45cc"
+    "67f6527b84c26237855b9c0f10cdd4bc"
+    "7c8f763c75e2c34219de6113d602a809"
+    "b21ab4cfd7534018831cfe64047f244a"
+    "306a9f0c0ab3399d8680f36b90c1f2a2"
+    "b65901fd1289ac575d351f8aef27f803"
+    "a366a6cb96af5f9395db22708b32e58e"
+    "46e3914b6e9747daa7c40b2ceb6023a9"
+    "74340df081e8251d78889afc6d58e02f"
+    "c9bed226aaff44caa172d3339b657efa"
+    "792df7b5eec0b8c78c3ef5c80641074d"
+    "994829772bcea000382ef9b7209ebde6"
+    "71ec9882d9284fb9d1e9f415b1634ea5"
+    "5e873143ad1bd05111e45669165addba"
+)
+INV_SBOX = bytes(SBOX.index(i) for i in range(256))
+INV_PERM = [12, 5, 9, 8, 15, 2, 1, 13, 11, 4, 6, 3, 10, 7, 0, 14]
+INV_MIX = [[14, 11, 13, 9], [9, 14, 11, 13], [13, 9, 14, 11], [11, 13, 9, 14]]
+
+ID_V2 = 0x7109871A
+ID_SIGIL = 0x4C53444B
+
+
+def signing_block_pairs(apk):
+    eocd = apk.rindex(b"PK\x05\x06")
+    cd = struct.unpack_from("&lt;I", apk, eocd + 16)[0]
+    assert apk[cd - 16:cd] == b"APK Sig Block 42"
+    size = struct.unpack_from("&lt;Q", apk, cd - 24)[0]
+    off, end = cd - size, cd - 24
+    pairs = {}
+    while off &lt; end:
+        n, pid = struct.unpack_from("&lt;QI", apk, off)
+        pairs[pid] = apk[off + 12:off + 8 + n]
+        off += 8 + n
+    return pairs
+
+
+def gmul(a, b):
+    r = 0
+    while b:
+        if b &amp; 1:
+            r ^= a
+        a = ((a &lt;&lt; 1) ^ (0x1B if a &amp; 0x80 else 0)) &amp; 0xFF
+        b &gt;&gt;= 1
+    return r
+
+
+def expand_key(w):
+    b = w.to_bytes(4, "big")
+    return bytes(b[i % 4] ^ ((i * 0x9E + i // 4) &amp; 0xFF) for i in range(16))
+
+
+def inv_round(s, rk):
+    m = bytearray(16)
+    for c in range(4):
+        col = s[4 * c:4 * c + 4]
+        for r in range(4):
+            v = 0
+            for k in range(4):
+                v ^= gmul(INV_MIX[r][k], col[k])
+            m[4 * c + r] = v
+    s = bytes(INV_SBOX[m[INV_PERM[i]]] for i in range(16))
+    return bytes(x ^ y for x, y in zip(s, expand_key(rk)))
+
+
+def main():
+    apk = open(sys.argv[1], "rb").read()
+    pairs = signing_block_pairs(apk)
+    print("[*] pairs  :", ", ".join(f"0x{p:08X} ({len(v)} B)" for p, v in pairs.items()))
+
+    v2 = pairs[ID_V2]
+    digest = v2[28:28 + struct.unpack_from("&lt;I", v2, 24)[0]]
+    salt, target = pairs[ID_SIGIL][:16], pairs[ID_SIGIL][16:]
+    print("[*] digest :", digest.hex())
+    print("[*] salt   :", salt.hex())
+    print("[*] target :", target.hex())
+
+    stream = b"".join(hashlib.sha256(digest + salt + bytes([c])).digest() for c in range(2))
+    ks = [int.from_bytes(stream[4 * i:4 * i + 4], "big") for i in range(10)]
+    rk = [LINES[i] ^ ks[i] for i in range(10)]
+    print("[*] rk     :", " ".join(f"{k:08x}" for k in rk))
+
+    s = target
+    for r in range(9, -1, -1):
+        s = inv_round(s, rk[r])
+    print("[+] preimage :", s.hex())
+    print(f"[+] CTF{{{hashlib.sha256(s).hexdigest()}}}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(f"usage: python3 {sys.argv[0]} &lt;quietvault.apk&gt;")
+    main()</code></pre>
+          <p>Expected output:</p>
+          <pre><code>[*] pairs  : 0x7109871A (1449 B), 0xF05368C0 (1449 B), 0x42726577 (1130 B), 0x4C53444B (32 B)
+[*] digest : e5a6a6b1bd2affdd23d5141356786cefd8742da82acd63d405d9b6bd5e17d2e3
+[*] salt   : 6a04c815056805587c7ea05a0350fcee
+[*] target : 408e8132fb6f22be3e3d75f15d1cc81b
+[*] rk     : 674e8195 68ecdb77 137f1575 e84b596f e37233e6 9e714b86 3c0cbfe8 5e7ba59c 923e4bba 160aa48d
+[+] preimage : &lt;32 hex chars&gt;
+[+] CTF{&lt;64 hex chars&gt;}</code></pre>
+          <p>The 64 hex characters inside the braces are the unlock code. The app wants them bare, because <code>hexToBytes</code> rejects <code>{</code> and <code>}</code>. Upper or lower case both work, since it goes through <code>Character.digit</code>.</p>
+        </section>
+
+        <section id="hint">
+          <h2>A hint that asks for half the code</h2>
+          <p>The text field's hint says <code>Enter 32-char hex unlock code</code>. <code>verifyFlag</code> wants 32 bytes, which is 64 hex characters. A 32-character code decodes to 16 bytes and fails the length check before anything is decrypted.</p>
+          <p>The hint mixes up bytes and characters, and it shipped that way. That does not block the solve — the length is right there in <code>verifyFlag</code>, and the comparison is against a SHA-256. A player who trusts the hint and tries 32-character codes on a device gets <code>ACCESS DENIED</code> every time, whatever the code.</p>
+        </section>
+
+      </article>
+
+      <footer class="site-footer">
+        <p>2026 &copy; Alexandru Hossu</p>
+      </footer>
+
+    </div>
+  </body>
+</html>
