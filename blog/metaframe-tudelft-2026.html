@@ -155,8 +155,9 @@
             A release build of a Kotlin notes app with one encrypted payload inside. The AES key is the
             first half of a SHA-256 over sixteen source line numbers, which the app collects at runtime
             from stack trace elements of its own coroutine. Those numbers live in <code>@DebugMetadata</code>.
-            R8 kept the annotation but renamed the <code>label</code> field the stdlib needs to index its
-            line array, so the shipped app decrypts garbage and the key has to be rebuilt from the bytecode.
+            R8 kept the annotation but renamed the <code>label</code> field that the stdlib needs to index the
+            annotation's line array, so the shipped app decrypts garbage and the key has to be rebuilt from
+            the bytecode.
           </p>
           <p class="post-meta">
             <span>rev • Android • Kotlin</span>

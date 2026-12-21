@@ -410,7 +410,7 @@ swap(s1, s3)</code></pre>
           <p>Each stage file is <code>nonce(16) || body || tag(16)</code> — the tag comes from the same hash, under a key whose first word is XORed with a constant. A small xorshift-multiply mixer, <code>scramble</code>, drives gate A's round keys and most of the VM.</p>
           <p>The bind call turns the three platform values into W. W keys gate A and the first stage key (and through it the second), and it also picks the VM's successors:</p>
           <pre><code>W = first 8 bytes (little endian) of H(key = "w", le64(seal) || u8(load index) || sha256(cert))</code></pre>
-          <p>open checks for 64 hex digits, parses the first 16 as a big-endian A and runs it through four rounds. With the sums folded back into plain operators, the loop is:</p>
+          <p>The open call checks for 64 hex digits, parses the first 16 as a big-endian A and runs it through four rounds. With the sums folded back into plain operators, the loop is:</p>
           <pre><code>uint64_t k = w, x = a ^ w;
 for (int i = 0; i &lt; 4; i++) {
     k = scramble(k + STEP_MUL);
@@ -441,7 +441,7 @@ seal=rotl(fnv,17)  index=1  W=1f71adf2855d0a39  0.dat tag bad</code></pre>
           <p>There is no program counter increment: every instruction carries two successors, and the real one is chosen by bit 7 of <code>scramble(W ^ i * STEP_MUL)</code>.</p>
           <p>For <code>jf</code> that bit is also XORed with the compare flag set by <code>ceq</code> or <code>cltu</code>, and the other successor is the branch target. For everything else the other successor points at a random slot. Close to a quarter of the slots are noise, and the real instructions are shuffled among them, so a linear sweep shows the real instructions out of order, with junk in between.</p>
           <p>There are 27 operations: immediates and moves, the usual arithmetic, shifts and rotates, loads and stores into a 4 KiB data area, <code>ceq</code>, <code>cltu</code>, <code>jf</code>, <code>par</code>, <code>nop</code>, <code>halt</code> and <code>ext</code>. <code>ext</code> calls <code>n6.c</code> through JNI. Part of every program's work happens in Kotlin, and the full palette never exists in native memory.</p>
-          <p>The programs are obfuscated a second time at the assembly level. In the challenge source, about 60% of the add, sub, xor, and and or instructions are rewritten as MBA sequences, dead instructions write to <code>r10</code> to <code>r15</code>, and opaque <code>ceq rX, rX</code> branches guard blocks that never run.</p>
+          <p>The programs are obfuscated a second time at the assembly level. In the challenge source, about 60% of the <code>add</code>, <code>sub</code>, <code>xor</code>, <code>and</code> and <code>or</code> instructions are rewritten as MBA sequences, dead instructions write to <code>r10</code> to <code>r15</code>, and opaque <code>ceq rX, rX</code> branches guard blocks that never run.</p>
           <p>The values that matter always end up in <code>r0</code> to <code>r9</code>. A trace that keeps only the writes to those ten registers still shows the real data flow.</p>
         </section>
 
@@ -493,7 +493,7 @@ x = rotl32(x, r)</code></pre>
             x |= 1 &lt;&lt; bit
     return x</code></pre>
           <p>Undo the rotation, XOR the palette word back out, invert the T-function, then invert the matrix by Gaussian elimination. Running four rounds back from the target words gives C.</p>
-          <p>One check runs after both programs. open hashes the full 64-character key under the label <code>flag</code> and compares it with a 32-byte constant, so the three parts are also verified as one string before the app shows <code>License activated. Welcome back.</code></p>
+          <p>One check runs after both programs. The open call hashes the full 64-character key under the label <code>flag</code> and compares it with a 32-byte constant, so the three parts are also verified as one string before the app shows <code>License activated. Welcome back.</code></p>
         </section>
 
         <section id="solve">

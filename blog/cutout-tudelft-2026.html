@@ -580,7 +580,7 @@ if __name__ == "__main__":
           <p>Expected output:</p>
           <pre><code>TUDCTF{...}</code></pre>
           <p>Locally the same filter succeeded in 91 of 100 runs, at 0.1 to 0.3 seconds each. Every failure was a child crash in an 8-byte read at address 0 or at a page-aligned address, and the only step that makes 8-byte reads at page-aligned addresses is the libc page walk. In those runs the word read from the freed chunk cannot have been a <code>main_arena</code> pointer — the fault addresses point to zero, leftover data, or a heap address.</p>
-          <p>The parent survives a crashed child and prints <code>DONE</code>, and another <code>RUN</code> on the same connection usually works — nine of ten such retries got the flag in testing.</p>
+          <p>The parent survives a crashed child and prints <code>DONE</code>, and another <code>RUN</code> on the same connection usually works — 20 of 23 such retries got the flag in testing.</p>
           <div class="note">
             Stage 1 depends on the filter source. The bare trigger, padded with a comment, worked at 300 to 1,000 and 3,700 to 6,800 bytes and failed at 1,100 to 3,600 and 6,900 to 8,000 with <code>stage1 failed len=64</code> — and a variant with a few extra string literals failed at the same size as the working solve. The shipped JavaScript works as it is. Edits may need different padding.
           </div>

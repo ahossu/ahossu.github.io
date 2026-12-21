@@ -246,7 +246,7 @@ private static byte[] expandKey(int i) {
     }
     return bArr2;
 }</code></pre>
-          <p>Byte <code>i2</code> of the expanded key is byte <code>i2 % 4</code> of the key word XORed with <code>(i2 * 158 + i2 / 4) &amp; 255</code>, where 158 is <code>0x9E</code>.</p>
+          <p>Byte <code>i2</code> of the expanded key is <code>bArr[i2 % 4]</code> — byte <code>i2 % 4</code> of the key word, counted from the most significant end — XORed with <code>(i2 * 158 + i2 / 4) &amp; 255</code>, where 158 is <code>0x9E</code>.</p>
           <p>The forward <code>subBytes</code>, <code>permute</code> and <code>mixColumns</code> are in the DEX too, and nothing calls them. The 16-byte ciphertext, the target, was encrypted at build time, so the app only ever decrypts.</p>
           <p>The tables can be copied out of jadx, with two catches. <code>SBOX</code> and <code>INV_SBOX</code> are <code>byte[]</code>, so jadx prints every value above 127 as a negative number — 146 shows up as <code>-110</code>.</p>
           <p>And jadx replaces literals that match a constant field of the class with that field's name, which gives:</p>
