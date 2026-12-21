@@ -190,6 +190,25 @@
         <section>
           <div class="posts-list">
 
+            <a class="post-card" href="nexthop-vianuctf-2026">
+              <h2 class="post-title">NEXTHOP (VianuCTF 2026 Quals) — License Key Bound to Android 17</h2>
+              <p class="post-meta">
+                <span>rev • Android • Native</span>
+                <span>VianuCTF 2026 Quals</span>
+                <span>Challenge by Alexandru Hossu</span>
+              </p>
+              <div class="post-tags">
+                <span class="tag">Android</span>
+                <span class="tag">Android 17</span>
+                <span class="tag">JNI</span>
+                <span class="tag">Custom VM</span>
+                <span class="tag">MBA</span>
+              </div>
+              <p class="post-excerpt">
+                Android 17 changed two things for apps that target it — a native library can no longer be loaded from a writable file, and reflection can no longer overwrite a <code>static final</code> field. This CTF challenge turns both into key material. An offline license check feeds the outcome of each, together with the signing certificate's digest, into a native library that derives a platform word from them, and every gate is keyed by that word. The first gate is a 64-bit mix behind JNI trampolines and mixed boolean-arithmetic. The other two are programs for a small Pairip-style VM, each sealed until the gate before it opens, with an S-box served from Kotlin over JNI. A repackaged build with a lower <code>targetSdk</code> still runs, and never accepts the right key.
+              </p>
+            </a>
+
             <a class="post-card" href="cutout-tudelft-2026">
               <h2 class="post-title">CUTOUT (TU Delft CTF 2026) — Stale Blob Write in a SpiderMonkey Relay</h2>
               <p class="post-meta">
