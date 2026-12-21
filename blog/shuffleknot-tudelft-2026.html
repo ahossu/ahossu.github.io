@@ -152,7 +152,7 @@
         <header class="post-header">
           <h1>ShuffleKnot (TU Delft CTF 2026) — Transposition Keyed by an Environment Variable</h1>
           <p class="post-subtitle">
-            A one-class Java tool that prints scrambled text unless an environment variable is set.
+            A one-class Java tool that prints scrambled text unless an environment variable holds the right value.
             <code>main</code> reads <code>SCRAMBLE</code> and uses it as the stride of a column-wise
             shuffle over 36 bytes. The stride is stored nowhere, but the scrambled output gives it away
             — and the shuffle is a 6x6 transpose that undoes itself.
@@ -175,7 +175,7 @@
           <p class="post-toc-title">On this page</p>
           <ul>
             <li><a href="#setup">Challenge setup</a></li>
-            <li><a href="#jar">Step 1 — inside the jar</a></li>
+            <li><a href="#jar">Step 1 — the class file</a></li>
             <li><a href="#stride">Step 2 — the stride</a></li>
             <li><a href="#solve">Step 3 — solve.py</a></li>
             <li><a href="#jadx">A decompiled loop that never ends</a></li>
@@ -185,45 +185,25 @@
         <section id="setup">
           <h2>Challenge setup</h2>
           <p>The handout is <code>ShuffleKnot.jar</code>, 1,238 bytes. In the story, a courier runs it before every meeting and gets a recognition phrase, while his watchers' copy prints scrambled text. He sets something up first.</p>
-          <p>Run it as it is:</p>
-          <pre><code>java -jar ShuffleKnot.jar
-T{&lt;33 chars&gt;}</code></pre>
+          <p>Run as it is, with <code>java -jar ShuffleKnot.jar</code>, it prints what this post calls the naive output:</p>
+          <pre><code>T{&lt;33 chars&gt;}</code></pre>
           <p>Thirty-six characters, starting with <code>T{</code> and ending with <code>}</code>. That is a <code>TUDCTF{...}</code> flag with its characters out of order.</p>
           <div class="note">
-            The class targets Java 21 — class file version 65. On Java 8 it fails before <code>main</code> with <code>UnsupportedClassVersionError</code>, since that runtime stops at version 52.0.
+            The class targets Java 21 — class file version 65.0. On Java 8 it fails before <code>main</code> with <code>UnsupportedClassVersionError</code>, since that runtime stops at version 52.0.
           </div>
         </section>
 
         <section id="jar">
-          <h2>Step 1 — inside the jar</h2>
+          <h2>Step 1 — the class file</h2>
           <p><code>strings</code> on the jar finds only entry names and compressed noise, because the class is deflated. Unzip it first. Inside are a manifest and <code>ShuffleKnot.class</code>, 1,206 bytes, in the default package — one field, <code>DATA</code>, plus <code>unscramble</code>, <code>main</code>, the static initializer and the default constructor.</p>
-          <p><code>javap -c -p</code> on <code>main</code>:</p>
-          <pre><code>  public static void main(java.lang.String[]);
-    Code:
-       0: ldc           #13                 // String SCRAMBLE
-       2: invokestatic  #15                 // Method java/lang/System.getenv:(Ljava/lang/String;)Ljava/lang/String;
-       5: astore_1
-       6: aload_1
-       7: ifnull        17
-      10: aload_1
-      11: invokestatic  #21                 // Method java/lang/Integer.parseInt:(Ljava/lang/String;)I
-      14: goto          18
-      17: iconst_0
-      18: istore_2
-      19: getstatic     #27                 // Field DATA:[B
-      22: iload_2
-      23: invokestatic  #32                 // Method unscramble:([BI)[B
-      26: astore_3
-      27: getstatic     #36                 // Field java/lang/System.out:Ljava/io/PrintStream;
-      30: new           #40                 // class java/lang/String
-      33: dup
-      34: aload_3
-      35: invokespecial #42                 // Method java/lang/String."&lt;init&gt;":([B)V
-      38: invokevirtual #45                 // Method java/io/PrintStream.println:(Ljava/lang/String;)V
-      41: return</code></pre>
-          <p><code>main</code> reads the environment variable <code>SCRAMBLE</code> and parses it with <code>Integer.parseInt</code>. Unset, the value is 0. The result goes to <code>unscramble</code> together with <code>DATA</code>.</p>
-          <p><code>DATA</code> is filled in the static initializer — each byte is a <code>bipush</code> of its value and a <code>bastore</code>. The flag is never a string in the class, and the constant pool has <code>SCRAMBLE</code> but nothing starting with <code>TUDCTF</code>.</p>
-          <p>The class recompiles byte for byte from its source, so <code>unscramble</code> reads exactly as written:</p>
+          <p>jadx 1.5.7 decompiles <code>main</code> cleanly:</p>
+          <pre><code>public static void main(String[] strArr) {
+    String str = System.getenv("SCRAMBLE");
+    System.out.println(new String(unscramble(DATA, str != null ? Integer.parseInt(str) : 0)));
+}</code></pre>
+          <p>An unset <code>SCRAMBLE</code> counts as 0.</p>
+          <p><code>DATA</code> is a 36-byte array, filled in the static initializer one element at a time, each with its own <code>bipush</code> of the value and <code>bastore</code>, which jadx folds back into an array literal. The flag is never a string in the class, and the constant pool has <code>SCRAMBLE</code> but nothing starting with <code>TUDCTF</code>.</p>
+          <p>jadx 1.4.6 and 1.5.7 both turn <code>unscramble</code> into a loop that never ends (last section). <code>javap -c</code> shows the exit jadx drops — <code>36: if_icmpge 58</code> leaves the inner loop once the index reaches the array length — and with it the method reads as the challenge source does. That source recompiles with javac 21 to a byte-identical class:</p>
           <pre><code>static byte[] unscramble(byte[] data, int scramble) {
     if (scramble &lt;= 0) return data.clone();
     byte[] out = new byte[data.length];
@@ -239,7 +219,7 @@ T{&lt;33 chars&gt;}</code></pre>
 
         <section id="stride">
           <h2>Step 2 — the stride</h2>
-          <p>The jar never stores the courier's value, but the naive output is enough. Split it into rows of six and mask every character that is not part of the flag format:</p>
+          <p>The jar never stores the courier's value, but the naive output is enough. 36 bytes is a 6x6 square, so rows of six are the first thing to try. Mask every character that is not part of the flag format:</p>
           <pre><code>T{????
 U?????
 D?????
@@ -247,11 +227,10 @@ C?????
 T?????
 F????}</code></pre>
           <p>The first column spells the prefix — <code>T</code>, <code>U</code>, <code>D</code>, <code>C</code>, <code>T</code>, <code>F</code> at indices 0, 6, 12, 18, 24 and 30. The stride is 6.</p>
-          <p>With 36 bytes and a stride of 6, the shuffle is a 6x6 transpose: <code>DATA[6r + c] = flag[6c + r]</code>. A transpose is its own inverse. Reading the naive output column by column gives the flag, and so does setting the variable:</p>
-          <pre><code>SCRAMBLE=6 java -jar ShuffleKnot.jar
-TUDCTF{...}</code></pre>
+          <p>With 36 bytes and a stride of 6, the shuffle is a 6x6 transpose: <code>DATA[6r + c] = flag[6c + r]</code>. A transpose is its own inverse. Reading the naive output column by column gives the flag, and so does <code>SCRAMBLE=6 java -jar ShuffleKnot.jar</code>:</p>
+          <pre><code>TUDCTF{...}</code></pre>
           <p>No other stride from -5 to 1,000 produces a string that starts with <code>TUDCTF{</code> and ends with <code>}</code>.</p>
-          <p>Guessing by hand has a trap. Strides of 0 and 1, negative ones, and anything from 36 up to 2,147,483,612 print the input unchanged, so most values look like they do nothing at all.</p>
+          <p>Guessing by hand has a trap. Strides of 0 and 1, negative ones, and anything from 36 up to 2,147,483,612 print the input unchanged, so most values look like they do nothing at all. From 2,147,483,613 up to 2,147,483,647 the index overflows and throws <code>ArrayIndexOutOfBoundsException</code>, and anything beyond that fails in <code>Integer.parseInt</code> with <code>NumberFormatException</code>.</p>
           <div class="note">
             In Windows <code>cmd</code>, <code>set SCRAMBLE=6 &amp;&amp; java -jar ShuffleKnot.jar</code> keeps the space before <code>&amp;&amp;</code> in the value. The jar dies with <code>NumberFormatException: For input string: "6 "</code>. <code>set SCRAMBLE=6&amp;&amp; java ...</code> works, and so does <code>$env:SCRAMBLE=6</code> in PowerShell.
           </div>
@@ -272,7 +251,7 @@ for k in range(1, 100):
     if out.startswith("TUDCTF{") and out.endswith("}"):
         print(k, out)
         break</code></pre>
-          <p>It takes the jar's path as its only argument:</p>
+          <p>Run against the handout:</p>
           <pre><code>python3 solve.py ShuffleKnot.jar</code></pre>
           <p>Expected output:</p>
           <pre><code>6 TUDCTF{...}</code></pre>
@@ -283,7 +262,7 @@ TUDCTF{...}</code></pre>
 
         <section id="jadx">
           <h2>A decompiled loop that never ends</h2>
-          <p>jadx is a common first stop for a jar. Version 1.4.6 gets <code>unscramble</code> wrong, and the current 1.5.7 produces the same endless loop. The 1.4.6 output:</p>
+          <p>The jadx 1.4.6 output of <code>unscramble</code> (1.5.7 prints the same loop):</p>
           <pre><code>    static byte[] unscramble(byte[] bArr, int i) {
         if (i &lt;= 0) {
             return (byte[]) bArr.clone();
@@ -305,8 +284,8 @@ TUDCTF{...}</code></pre>
         return bArr2;
     }</code></pre>
           <p>The inner <code>while (true)</code> has no <code>break</code> for the moment <code>i5</code> reaches the end of the array.</p>
-          <p>Copied out and recompiled with <code>javac</code>, the decompiled class runs forever with <code>SCRAMBLE=6</code> — the run was killed after ten seconds. Without the variable it returns at once, because a stride of 0 never enters the loop.</p>
-          <p>The bytecode has the exit jadx lost. In <code>unscramble</code>, <code>25: if_icmpge 64</code> ends the outer loop, and <code>36: if_icmpge 58</code> leaves the inner one once the index reaches <code>arraylength</code>. For a class this small, <code>javap -c</code> is the safer reading.</p>
+          <p>Copied out and recompiled with <code>javac</code>, the decompiled class never finishes with <code>SCRAMBLE=6</code> — the run was killed after ten seconds. Without the variable it returns at once, because a stride of 0 never enters the loop.</p>
+          <p>jadx kept the outer exit — <code>25: if_icmpge 64</code>, its <code>i3 &lt; i</code> — and lost only the inner one, the <code>36: if_icmpge 58</code> from Step 1.</p>
         </section>
 
       </article>

@@ -205,7 +205,7 @@
                 <span class="tag">MBA</span>
               </div>
               <p class="post-excerpt">
-                Android 17 changed two things for apps that target it — a native library can no longer be loaded from a writable file, and reflection can no longer overwrite a <code>static final</code> field. This CTF challenge turns both into key material. An offline license check feeds the outcome of each, together with the signing certificate's digest, into a native library that derives a platform word from them, and every gate is keyed by that word. The first gate is a 64-bit mix behind JNI trampolines and mixed boolean-arithmetic. The other two are programs for a small Pairip-style VM, each sealed until the gate before it opens, with an S-box served from Kotlin over JNI. A repackaged build with a lower <code>targetSdk</code> still runs, and never accepts the right key.
+                Android 17 changed two things for apps that target it — a native library can no longer be loaded from a writable file, and reflection can no longer overwrite a <code>static final</code> field. This CTF challenge turns both into key material. An offline license check feeds the outcome of each, together with the signing certificate's digest, into a native library that derives a platform word from them, and every gate is keyed by that word. The first gate is a 64-bit mix behind JNI trampolines and mixed boolean-arithmetic. The other two are programs for a small Pairip-style VM, each sealed until the gate before it opens, with an S-box served from Kotlin over JNI. A repackaged build with a lower <code>targetSdk</code> still runs but never accepts the right key.
               </p>
             </a>
 
@@ -224,7 +224,7 @@
                 <span class="tag">seccomp</span>
               </div>
               <p class="post-excerpt">
-                In a program that embeds a JavaScript engine, any native method that reads a property can end up running script in the middle of its own work. This CTF challenge is a dead-drop relay that runs uploaded filters in a forked SpiderMonkey 115 child under seccomp. <code>Attachment.patch</code> caches a buffer pointer and its length before it reads its arguments, and a getter on <code>offset</code> can resize the buffer and put another object's header where the write lands. That stale 8-byte write sets the object's length to 4 GiB, which grows into arbitrary read and write on the child's heap and a ROP chain inside the sandbox. The chain sends the unsandboxed parent a log frame with an unchecked 255-byte tag, and the parent copies it into a 504-byte stack buffer and returns into <code>system</code>.
+                In a program that embeds a JavaScript engine, any native method that reads a property can end up running script in the middle of its own work. CUTOUT is a dead-drop relay that runs uploaded filters in a forked SpiderMonkey 115 child under seccomp. <code>Attachment.patch</code> caches a buffer pointer and its length before it reads its arguments, and a getter on <code>offset</code> can resize the buffer and put another object's header where the write lands. That stale 8-byte write sets the object's length to 4 GiB, which grows into arbitrary read and write in the child and a ROP chain inside the sandbox. The chain sends the unsandboxed parent a log frame with an unchecked 255-byte tag, and the parent copies it into a 504-byte stack buffer and returns into <code>system</code>.
               </p>
             </a>
 
@@ -243,7 +243,7 @@
                 <span class="tag">CVE-2026-63886</span>
               </div>
               <p class="post-excerpt">
-                iSCSI targets usually sit behind CHAP, where the initiator proves it knows a shared secret by sending a digest of it, and the target compares that digest with one it computes itself. This CTF challenge runs a Linux 6.6.142 LIO target with one-way CHAP in front of an archive on LUN 0. The kernel decodes a base64 <code>CHAP_R</code> with no bound on the output (CVE-2026-63886), and a challenge patch puts both digests in one 128-byte allocation, decodes the response only after the server digest is computed, and drops the length check. <code>CHAP_R=0b</code> followed by 127 <code>A</code> characters decodes to 95 zero bytes over both digests, <code>memcmp</code> compares zeroes with zeroes, and the target logs in a client that never had the password.
+                iSCSI targets usually sit behind CHAP, where the initiator proves it knows a shared secret by sending a digest of it, and the target compares that digest with one it computes itself. This CTF challenge runs a Linux 6.6.142 LIO target with one-way CHAP in front of an archive on LUN 0. The kernel decodes a base64 <code>CHAP_R</code> with no bound on the output (CVE-2026-63886), and a challenge patch puts both digests in one allocation, 128 bytes for MD5, decodes the response only after the server digest is computed, and drops the length check. <code>CHAP_R=0b</code> followed by 127 <code>A</code> characters decodes to 95 zero bytes over both digests, <code>memcmp</code> compares zeros with zeros, and the target logs in a client that never had the password.
               </p>
             </a>
 
@@ -262,7 +262,7 @@
                 <span class="tag">pv_ops</span>
               </div>
               <p class="post-excerpt">
-                The Linux kernel rewrites parts of its own code at boot and again whenever a module loads — each <code>ALTERNATIVE()</code> site carries two versions of an instruction, and the CPU's feature bits pick which one stays. This CTF challenge hides three constants that way. Two kernel modules come from a seized Ubuntu 24.04 server: <code>sentinel.ko</code> fingerprints the CPU through <code>pv_ops</code>, and <code>vault.ko</code> checks a 64-bit code against that fingerprint. The constants objdump shows in <code>vault.ko</code> are the ones a CPU without <code>POPCNT</code> would run. The server had <code>POPCNT</code>, so the real ones are in <code>.altinstr_replacement</code>. With them and a fingerprint rebuilt from the server's <code>/proc/cpuinfo</code>, the check inverts to a single code, and the code and the fingerprint together give the AES-256 key for the flag.
+                The Linux kernel rewrites parts of its own code at boot and again whenever a module loads — each <code>ALTERNATIVE()</code> site carries two versions of an instruction, and the CPU's feature bits pick which one stays. ALTPATCH hides three constants that way. Two kernel modules come from a running Ubuntu 24.04 VPS: <code>sentinel.ko</code> fingerprints the CPU through <code>pv_ops</code>, and <code>vault.ko</code> checks a 64-bit code against that fingerprint. The constants a disassembler shows in <code>vault.ko</code> are the ones a CPU without <code>POPCNT</code> would run. The server had <code>POPCNT</code>, so the real ones are in <code>.altinstr_replacement</code>. With them and a fingerprint rebuilt from the server's <code>/proc/cpuinfo</code>, the check inverts to a single code, and the code and the fingerprint together give the AES-256 key for the flag.
               </p>
             </a>
 
@@ -281,7 +281,7 @@
                 <span class="tag">AES-CTR</span>
               </div>
               <p class="post-excerpt">
-                Kotlin compiles every suspend function into a state machine, and to keep stack traces readable it attaches a <code>@DebugMetadata</code> annotation to each continuation class, mapping every suspension point back to its source line. This CTF challenge takes its AES key from those line numbers. A release build of a Kotlin notes app holds one AES-CTR payload, keyed with the hash of sixteen line numbers the app collects at runtime from its own coroutine. R8 kept the annotation but renamed the <code>label</code> field the Kotlin stdlib looks up by reflection, so in the shipped build every line number comes out as -1 and the payload decrypts to noise. The real line numbers are still in the DEX, in the annotation's <code>l</code> array, and the key can be rebuilt from the bytecode alone.
+                Kotlin compiles every suspend function into a state machine, and to keep stack traces readable it attaches a <code>@DebugMetadata</code> annotation to each continuation class, mapping every suspension point back to its source line. This CTF challenge takes its AES key from those line numbers. A release build of a Kotlin notes app holds one AES-CTR payload, keyed with the hash of sixteen line numbers the app collects at runtime from its own coroutine. R8 kept the annotation but renamed the <code>label</code> field the Kotlin stdlib looks up by reflection, so in the shipped build every line number comes out as -1 and the payload decrypts to noise. The line numbers are still in the annotation's <code>l</code> array, and IDA's Dalvik decompiler, where jadx gives up, shows which plan value gets which label.
               </p>
             </a>
 
@@ -300,7 +300,7 @@
                 <span class="tag">Registry</span>
               </div>
               <p class="post-excerpt">
-                Kernel drivers often read a setting from the registry when they load, and a reverser who has the driver but not the registry has to rebuild that value. This CTF challenge is a 4,096-byte Windows kernel driver that reads a <code>REG_DWORD</code> named <code>Key</code> from <code>HKLM\SOFTWARE\TUDCTF</code>, XORs 25 bytes of <code>.rdata</code> with its low byte into a pool buffer, and prints the result with <code>DbgPrintEx</code> if it starts with <code>TUDCTF{</code>. The registry was wiped, and only the <code>.sys</code> file is left. That is enough — the prefix the driver checks for is a known plaintext, and XORing the first seven ciphertext bytes with <code>TUDCTF{</code> gives the same key at every position. The writeup also runs <code>DriverEntry</code> in Speakeasy, without Windows, against six different registry states.
+                Kernel drivers often read a setting from the registry when they load, and a reverser who has the driver but not the registry has to rebuild that value. PoolKey is a 4,096-byte Windows kernel driver that reads a <code>REG_DWORD</code> named <code>Key</code> from <code>HKLM\SOFTWARE\TUDCTF</code>, XORs 25 bytes of <code>.rdata</code> with its low byte into a pool buffer, and prints the result with <code>DbgPrintEx</code> if it starts with <code>TUDCTF{</code>. The registry was wiped, and only the <code>.sys</code> file is left. That is enough — the prefix the driver checks for is a known plaintext, and XORing the first seven ciphertext bytes with <code>TUDCTF{</code> gives the same key at every position. <code>DriverEntry</code> also runs in Speakeasy, without Windows, against six different registry states.
               </p>
             </a>
 
@@ -319,7 +319,7 @@
                 <span class="tag">Transposition</span>
               </div>
               <p class="post-excerpt">
-                A transposition cipher moves characters around without changing any of them, so a scrambled flag still holds every character of the real one. This CTF challenge is a one-class Java tool that prints scrambled text unless an environment variable, <code>SCRAMBLE</code>, holds the right number. <code>main</code> uses that number as the stride of a column-wise shuffle over 36 bytes, and the flag never appears as a string in the class. The stride is stored nowhere, but the scrambled output gives it away — split into rows of six, its first column spells <code>TUDCTF</code>. With 36 bytes and a stride of 6 the shuffle is a 6x6 transpose, its own inverse. jadx 1.4.6 decompiles it into a loop that never ends, and the writeup shows where that goes wrong.
+                A transposition cipher moves characters around without changing any of them, so a scrambled flag still holds every character of the real one. This CTF challenge is a one-class Java tool that prints scrambled text unless an environment variable, <code>SCRAMBLE</code>, holds the right number. <code>main</code> uses that number as the stride of a column-wise shuffle over 36 bytes, and the flag never appears as a string in the class. The stride is stored nowhere, but the scrambled output gives it away — split into rows of six, its first column spells <code>TUDCTF</code>. With 36 bytes and a stride of 6 the shuffle is a 6x6 transpose, its own inverse. jadx, 1.4.6 and 1.5.7 alike, decompiles <code>unscramble</code> into a loop that never ends, and the bytecode shows where it goes wrong.
               </p>
             </a>
 
@@ -338,7 +338,7 @@
                 <span class="tag">jadx</span>
               </div>
               <p class="post-excerpt">
-                DEX files keep a line number table for every method so that stack traces can point at source lines — and code can read its own line numbers at runtime through <code>Throwable.getStackTrace()</code>. This CTF challenge builds its round keys that way. The app decrypts a 16-byte block out of its own APK with a ten-round AES-like cipher and compares the SHA-256 of the result with the unlock code. Each round key is the line number of one of ten identical <code>Probe.here()</code> calls, XORed with a keystream from the APK's v2 signing digest and a salt. The salt and the encrypted block sit in a custom pair in the APK Signing Block, which signature verification skips. jadx hides the line numbers by default, and the smali lists the cases in reverse.
+                DEX files can keep a line number table for every method so that stack traces can point at source lines — and code can read its own line numbers at runtime through <code>Throwable.getStackTrace()</code>. LINESIGIL builds its round keys that way. The app decrypts a 16-byte block out of its own APK with a ten-round AES-like cipher and compares the SHA-256 of the result with the unlock code. Each round key is the line number of one of ten identical <code>Probe.here()</code> calls, XORed with a keystream from the APK's v2 signing digest and a salt. The salt and the encrypted block sit in a custom pair in the APK Signing Block, a pair that signature verification skips. jadx hides the line numbers by default, and the smali lists the cases in reverse.
               </p>
             </a>
 

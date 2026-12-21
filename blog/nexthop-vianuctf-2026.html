@@ -152,7 +152,7 @@
         <header class="post-header">
           <h1>NEXTHOP (VianuCTF 2026 Quals) — License Key Bound to Android 17</h1>
           <p class="post-subtitle">
-            An offline license check inside an Android 17 notes app. The 64-hex key passes three
+            An offline license check inside an Android 17 notes app. The 64-digit hex key passes three
             gates — a native 64-bit mix, then two programs for a small Pairip-style VM, each sealed
             until the gate before it opens. All of it is keyed by a platform word that only comes
             out right on Android 17, because two behavior changes in that release decide what the
@@ -188,52 +188,39 @@
 
         <section id="setup">
           <h2>Challenge setup</h2>
-          <p>The handout is <code>ulvenor-desk-2.4.1-rc3.apk</code>, 3,029,403 bytes. Per the description, someone on the Ulvenor Desk beta list passed the build on, and the build wants a license key nobody has. The flag is the key that fully activates it, wrapped as <code>CTF{key}</code>.</p>
-          <p>The platform is pinned too — Android 17, on the stock <code>system-images;android-37.0;default;x86_64</code> image, revision 6. The manifest refuses anything older:</p>
+          <p>The handout is <code>ulvenor-desk-2.4.1-rc3.apk</code>, 3,029,403 bytes. Per the description, someone on the Ulvenor Desk beta list passed the build on, and it asks for a license key that did not come with it. The flag is the key that fully activates it, wrapped as <code>CTF{key}</code>.</p>
+          <p>The platform is pinned: Android 17, on the stock <code>system-images;android-37.0;default;x86_64</code> image, revision 6. The manifest refuses anything older:</p>
           <pre><code>E: uses-sdk (line=7)
   A: http://schemas.android.com/apk/res/android:minSdkVersion(0x0101020c)=37
   A: http://schemas.android.com/apk/res/android:targetSdkVersion(0x01010270)=37</code></pre>
-          <p>Most of the archive is what any Compose app carries — 2,674,260 bytes of <code>classes.dex</code>, and two small AndroidX native helpers per ABI under <code>lib/</code>. Under <code>assets/</code>, next to two ART baseline profiles and OkHttp's public suffix list, is the part that matters:</p>
+          <p>Most of the archive is what any Compose app carries — 2,674,260 bytes of <code>classes.dex</code>, and two small AndroidX native helpers per ABI under <code>lib/</code>. Under <code>assets/</code>, next to the ART baseline profile (<code>baseline.prof</code> and its <code>baseline.profm</code> metadata) and OkHttp's public suffix list, is the part that matters:</p>
           <pre><code>assets/rt/0.dat                     17,741 B
 assets/rt/1.dat                     27,357 B
 assets/rt/arm64-v8a/libdeskrt.so    16,952 B
 assets/rt/x86_64/libdeskrt.so       19,560 B
 assets/legal/EULA.txt                2,719 B
 assets/legal/NOTICE.txt                797 B</code></pre>
-          <p>The package manager never extracts a native library that ships in <code>assets/</code>. The app has to copy it out and load it by path itself, and the way it does that is the first thing worth following.</p>
+          <p>The package manager never extracts a native library that ships in <code>assets/</code>. The app has to copy it out and load it by path itself, and the way it does that turns out to matter (Step 2).</p>
         </section>
 
         <section id="app">
           <h2>Step 1 — the app around the check</h2>
           <p>The dex is an ordinary Compose app — notes in Room, a WorkManager job that posts them as JSON through OkHttp to <code>sync.ulvenor.internal</code>, export through the system document picker, and the license state in DataStore.</p>
           <p>Sync and export stay locked until a full key is accepted. None of that code touches the key.</p>
-          <p>R8 renamed everything it could and moved it into the root package — the licensing classes have no names left. The strings that would lead to them are gone as well — the string pool has no <code>libdeskrt</code>, no <code>0.dat</code> and no seal text. They come out of one static method, <code>ue2.I(int)</code>:</p>
-          <pre><code>0000: const v0, #float -9.7131e-21 // #9e3779b1
-0003: mul-int/2addr v0, v6
-0004: const v1, #float 0.0013701 // #3ab3950a
-0007: xor-int/2addr v0, v1
-0008: sget-object v1, Lue2;.m:[I // field@2261
-000a: aget v2, v1, v6
-000c: add-int/lit8 v6, v6, #int 1 // #01
-000e: aget v6, v1, v6
-0010: sub-int/2addr v6, v2
-0011: new-array v1, v6, [C // type@0f62
-0013: const/4 v3, #int 0 // #0
-0014: if-ge v3, v6, 002d // +0019
-0016: const v4, #float 24.7883 // #41c64e6d
-0019: mul-int/2addr v0, v4
-001a: add-int/lit16 v0, v0, #int 12345 // #3039
-001c: sget-object v4, Lue2;.l:[B // field@2260
-001e: add-int v5, v2, v3
-0020: aget-byte v4, v4, v5
-0022: ushr-int/lit8 v5, v0, #int 16 // #10
-0024: xor-int/2addr v4, v5
-0025: and-int/lit16 v4, v4, #int 255 // #00ff
-0027: int-to-char v4, v4
-0028: aput-char v4, v1, v3
-002a: add-int/lit8 v3, v3, #int 1 // #01
-002c: goto 0014 // -0018</code></pre>
-          <p>Each call seeds a 32-bit LCG with <code>index * 0x9e3779b1 ^ 0x3ab3950a</code> and steps it with the textbook <code>* 1103515245 + 12345</code>. Every byte is XORed with bits 16 to 23 of the generator's state — <code>ue2.l</code> holds the bytes, <code>ue2.m</code> the offsets.</p>
+          <p>R8 renamed everything it could and moved it into the root package — the licensing classes have no meaningful names left. The strings that would lead to them are gone as well — the string pool has no <code>libdeskrt</code>, no <code>0.dat</code> and no seal text. Something decrypts them at run time, and searching jadx's output for the textbook LCG multiplier, <code>1103515245</code>, lands on one static method, <code>ue2.I(int)</code>:</p>
+          <pre><code>public static final String I(int i2) {
+    int i3 = ((-1640531535) * i2) ^ 984847626;
+    int[] iArr = m;
+    int i4 = iArr[i2];
+    int i5 = iArr[i2 + 1] - i4;
+    char[] cArr = new char[i5];
+    for (int i6 = 0; i6 &lt; i5; i6++) {
+        i3 = (i3 * 1103515245) + 12345;
+        cArr[i6] = (char) ((l[i4 + i6] ^ (i3 &gt;&gt;&gt; 16)) &amp; 255);
+    }
+    return new String(cArr);
+}</code></pre>
+          <p>jadx prints the seed constants in signed decimal — <code>-1640531535</code> is <code>0x9e3779b1</code> and <code>984847626</code> is <code>0x3ab3950a</code>. Each call seeds a 32-bit LCG with <code>index * 0x9e3779b1 ^ 0x3ab3950a</code> and steps it with the textbook <code>* 1103515245 + 12345</code>. Every byte is XORed with bits 16 to 23 of the generator's state — <code>ue2.l</code> holds the bytes, <code>ue2.m</code> the offsets.</p>
           <p>Both arrays are initialized from <code>fill-array-data</code> payloads — a few lines of Python find them in the raw dex and decrypt the whole table:</p>
           <pre><code>offsets @ 0x217ba0, bytes @ 0x217b50
 0  rt
@@ -248,101 +235,170 @@ assets/legal/NOTICE.txt                797 B</code></pre>
             <code>ue2</code> is not a licensing class. R8 merged the small decryptor class into it, and the same class has a method returning <code>android.view.inputmethod.ExtractedText</code> and a <code>StackTraceElement[]</code> field. The class name points nowhere, and the LCG constants are the fastest way to find the method.
           </div>
           <p>Entry 5, <code>desk.license.seal</code>, matters in the next step. The rest are asset paths and names the app could just as well have stored in plain text.</p>
-          <p>The license screen runs three checks in order. Dashes and whitespace are stripped, the input is lowercased and matched against <code>[0-9a-f]{64}</code>, and the result is compared with an XOR-decoded int array. Only then does it call <code>open</code> in native code — <code>JNI_OnLoad</code> and <code>bind</code> already ran at startup.</p>
-          <p>The int array decodes to a well-formed 64-hex key, and the app takes it with <code>Evaluation key accepted. Sync and export stay locked.</code> That is the obvious path through the dex, and a decoy — wrapped in <code>CTF{}</code> it is not the flag.</p>
+          <p>The license screen strips dashes and whitespace, lowercases the input and matches it against <code>[0-9a-f]{64}</code>. A key in that shape is first compared with an XOR-decoded int array, and any other well-formed key goes to native code.</p>
+          <p>The int array decodes to a well-formed 64-digit hex key, and the app takes it with <code>Evaluation key accepted. Sync and export stay locked.</code> That is the obvious path through the dex, and a decoy — wrapped in <code>CTF{}</code> it is not the flag.</p>
         </section>
 
         <section id="platform">
           <h2>Step 2 — what Android 17 decides</h2>
-          <p>The protection is mounted once, from <code>DeskApp.onCreate</code>. Before any key is checked it collects three values for the native side. One of them depends on how the library gets loaded:</p>
-          <pre><code>val steps = listOf&lt;(File) -&gt; Unit&gt;({}, { it.setReadOnly() })
-steps.forEachIndexed { index, prepare -&gt;
-    prepare(lib)
-    if (runCatching { System.load(lib.path) }.isSuccess) return index
-}</code></pre>
-          <p>The copy in <code>code_cache</code> is loaded at most twice — first as written, then after <code>setReadOnly()</code>. The index of the attempt that worked is kept.</p>
+          <p>The only caller of <code>ue2.I(1)</code>, the library's file name, is <code>n6.e</code>, which <code>DeskApp.onCreate</code> calls once to set up the check. Before any key is checked it collects three values for the native side, and one of them depends on how the library gets loaded. jadx shows the loop that loads it:</p>
+          <pre><code>for (Object obj : rg1.J(new um1((byte) 22), new um1((byte) 23))) {
+    ...
+    ((kb0) obj).j(file);
+    try {
+        System.load(file.getPath());
+        objO = r72.a;
+    } catch (Throwable th) {
+        objO = uq0.o(th);
+    }
+    if (!(objO instanceof kj1)) {
+        ...
+        a(k4.a(), i, bArrDigest);</code></pre>
+          <p><code>um1</code> is a class R8 built by merging small lambdas, and the two bytes pick the case:</p>
+          <pre><code>case 22:
+    return r72Var;
+case 23:
+    ((File) obj).setReadOnly();
+    return r72Var;</code></pre>
+          <p>The app copies <code>libdeskrt.so</code> from <code>assets/rt/&lt;abi&gt;/</code> into <code>code_cache</code> and tries to load it at most twice — first as written, then after <code>setReadOnly()</code>. The loop counter <code>i</code> counts the attempts, and the index of the one that worked goes to the native <code>a</code>, together with <code>k4.a()</code> and the certificate digest.</p>
           <p>Android 17 made native code loading stricter. An app targeting API 37 can no longer <code>System.load</code> a writable file — the call throws <code>UnsatisfiedLinkError</code>. So the first attempt fails, the second succeeds, and the load index is 1.</p>
           <p>Logcat makes this harder to read than it should be:</p>
           <pre><code>W System  : Attempt to load writable file: /data/user/0/se.ulvenor.desk/code_cache/libdeskrt.so. This will throw on a future Android version. Current sdk version: 37</code></pre>
           <div class="note">
             The warning still talks about a future version, but on this image the load does throw. The second attempt only runs after the first one fails, and after launch the copy in <code>code_cache</code> sits at mode <code>-r--------</code>, which only <code>setReadOnly()</code> produces here.
           </div>
-          <p>The seal value comes from a field that should not be writable at all:</p>
-          <pre><code>private static final long STAMP = derive(Literals.text(Literals.SEAL));
-...
-public static long probe() {
-    try {
-        for (Field field : Seal.class.getDeclaredFields()) {
-            if (field.getType() == long.class &amp;&amp; Modifier.isStatic(field.getModifiers())) {
-                field.setAccessible(true);
-                field.setLong(null, Long.rotateLeft(STAMP, 17));
-            }
+          <p><code>k4.a()</code> is the seal, and it comes from a field that should not be writable at all:</p>
+          <pre><code>public final class k4 {
+    private static final long a;
+
+    static {
+        String strI = ue2.I(5);
+        long jCharAt = -3750763034362895579L;
+        for (int i = 0; i &lt; strI.length(); i++) {
+            jCharAt = (jCharAt ^ ((long) strI.charAt(i))) * 1099511628211L;
         }
-    } catch (ReflectiveOperationException ignored) {
+        a = jCharAt;
     }
-    return STAMP;
+
+    public static long a() {
+        try {
+            for (Field field : k4.class.getDeclaredFields()) {
+                if (field.getType() == Long.TYPE &amp;&amp; Modifier.isStatic(field.getModifiers())) {
+                    field.setAccessible(true);
+                    field.setLong(null, Long.rotateLeft(a, 17));
+                }
+            }
+        } catch (ReflectiveOperationException unused) {
+        }
+        return a;
+    }
 }</code></pre>
-          <p><code>STAMP</code> is the FNV-1a 64 hash of <code>desk.license.seal</code>. <code>probe()</code> finds it by type (R8 renamed it to <code>a</code>) and tries to overwrite it with <code>rotateLeft(STAMP, 17)</code> through reflection.</p>
-          <p>With a lower target SDK that write goes through, even on a <code>static final</code> field. For an app targeting API 37 it throws <code>IllegalAccessException</code>, the catch swallows it, and the original value comes back.</p>
-          <p>The dex keeps the modifier the probe depends on:</p>
-          <pre><code>  Class descriptor  : 'Lk4;'
-...
-      name          : 'a'
-      type          : 'J'
-      access        : 0x001a (PRIVATE STATIC FINAL)</code></pre>
-          <p>The last input is SHA-256 of the signing certificate. The same digest also keys a 256-byte table built with the RC4 key schedule, seeded with the UTF-8 of the resource <code>build_channel</code>, <code>press-beta-2.4.1-rc3</code>, followed by the digest. The table never reaches native code as a whole — it is served on demand, one lookup at a time, through a static callback:</p>
-          <pre><code>@JvmStatic
-private fun relay(channel: Int, value: Long): Long = when (channel) {
-    0 -&gt; Palette.at(value.toInt()).toLong()
-    1 -&gt; Palette.word(value.toInt()).toLong() and 0xFFFFFFFFL
-    else -&gt; value
+          <p>The static initializer is a 64-bit FNV-1a hash over <code>ue2.I(5)</code>, <code>desk.license.seal</code>. In jadx's signed decimal, <code>-3750763034362895579</code> is the offset basis <code>0xcbf29ce484222325</code> and <code>1099511628211</code> is the FNV prime. The four-W table in Step 3 calls this value fnv. <code>k4.a()</code> finds the field by type and tries to overwrite it with <code>rotateLeft(a, 17)</code> through reflection, then returns whatever the field holds.</p>
+          <p>The field is still <code>private static final</code> in the dex. With a lower target SDK the reflective write goes through anyway. For an app targeting API 37 it throws <code>IllegalAccessException</code>, the catch swallows it, and the original value comes back.</p>
+          <p>The last input is SHA-256 of the signing certificate. In the same method, <code>n6.e</code> builds the palette, a 256-entry <code>int[]</code> permutation of 0 to 255, with the RC4 key schedule. The key is the UTF-8 of the resource <code>build_channel</code>, <code>press-beta-2.4.1-rc3</code>, followed by that digest, and the palette goes into <code>c91.a</code>.</p>
+          <p>The palette never reaches native code as a whole. <code>n6</code> declares the two natives and a static callback that serves it one lookup at a time:</p>
+          <pre><code>private static final native void a(long j, int i, byte[] bArr);
+
+private static final native int b(String str, byte[] bArr, byte[] bArr2);
+
+private static final long c(int i, long j) {
+    if (i == 0) {
+        return c91.a[((int) j) &amp; 255];
+    }
+    if (i != 1) {
+        return j;
+    }
+    int[] iArr = c91.a;
+    int i2 = (int) j;
+    int i3 = 0;
+    Iterator it = uq0.L(0, 4).iterator();
+    while (((fj0) it).g) {
+        int iNextInt = ((aj0) it).nextInt();
+        i3 |= c91.a[(i2 + iNextInt) &amp; 255] &lt;&lt; (iNextInt &lt;&lt; 3);
+    }
+    return ((long) i3) &amp; 4294967295L;
 }</code></pre>
-          <p>Channel 0 returns one byte of the table, channel 1 the little-endian word of four consecutive bytes. In the APK the class is <code>n6</code>, the callback is <code>c</code>, and the two natives it feeds keep only their signatures:</p>
-          <pre><code>      name          : 'a'
-      type          : '(JI[B)V'
-      access        : 0x011a (PRIVATE STATIC FINAL NATIVE)
-...
-      name          : 'b'
-      type          : '(Ljava/lang/String;[B[B)I'
-      access        : 0x011a (PRIVATE STATIC FINAL NATIVE)
-...
-      name          : 'c'
-      type          : '(IJ)J'
-      access        : 0x001a (PRIVATE STATIC FINAL)</code></pre>
-          <p><code>a</code> is <code>bind</code> and <code>b</code> is <code>open</code> — <code>bind</code> takes the seal, the load index and the certificate digest, and <code>open</code> takes the key and both stage files.</p>
-          <p>Each input to <code>bind</code> has two possible values at most, and the certificate is fixed — there are only four platform words. The first stage's 16-byte tag lets a solver try all four offline and keep the one that opens it:</p>
-          <pre><code>seal=stamp           index=0  W=fa2adc2891b353a3  0.dat tag bad
-seal=stamp           index=1  W=6b1a3c83cc9430e8  0.dat tag OK
-seal=rotl(stamp,17)  index=0  W=a48e81a211ecc5f1  0.dat tag bad
-seal=rotl(stamp,17)  index=1  W=1f71adf2855d0a39  0.dat tag bad</code></pre>
-          <p>That shortcut is legitimate, and it skips the platform reasoning entirely. Each candidate still needs every primitive in the next step — gate A has to be inverted for it, and both K1 and the tag come from the protector's own hash.</p>
+          <p>Channel 0 returns one byte of the palette, channel 1 the little-endian word of four consecutive bytes. The natives keep only their signatures. This post calls <code>a</code> bind — it takes the seal, the load index and the certificate digest — and <code>b</code> open, which takes the key and both stage files, read by <code>n6.e</code> into the static fields <code>n6.a</code> and <code>n6.b</code>.</p>
+          <p>Each input to bind has at most two values and the certificate is fixed, so only four platform words are possible. Step 3 shows how the first stage's tag picks one of them offline.</p>
         </section>
 
         <section id="gate">
           <h2>Step 3 — the native gate</h2>
-          <p>In the x86_64 build, <code>libdeskrt.so</code> is stripped, has no <code>.comment</code> section and 172 bytes of <code>.eh_frame</code>, and exports one symbol:</p>
-          <pre><code>Symbol table '.dynsym' contains 10 entries:
-   Num:    Value          Size Type    Bind   Vis      Ndx Name
-...
-     9: 0000000000008070   456 FUNC    GLOBAL DEFAULT   11 JNI_OnLoad</code></pre>
-          <p>The other eight are libc imports, and nothing in the binary reads as a class name or a JNI signature.</p>
-          <p><code>JNI_OnLoad</code> decrypts <code>n6</code>, the method names and their signatures onto the stack with the same kind of LCG keystream, under a different seed and salt. Then it looks up <code>c</code> with <code>GetStaticMethodID</code>, registers <code>a</code> and <code>b</code> with <code>RegisterNatives</code>, and wipes the buffer.</p>
-          <p>The labels for the hash calls below (<code>w</code>, <code>k1</code>, <code>k2</code> and <code>flag</code>) come out of the same table. The registered pointers are trampolines — three instructions each on x86_64, in <code>objdump -M intel</code>:</p>
-          <pre><code>    8410:	48 b8 81 f6 d4 b2 e9 	movabs rax,0x5a17c3e9b2d4f681
-    8417:	c3 17 5a 
-    841a:	48 33 05 df 82 00 00 	xor    rax,QWORD PTR [rip+0x82df]        # 10700 &lt;strlen@plt+0x8200&gt;
-    8421:	ff e0                	jmp    rax</code></pre>
-          <p><code>JNI_OnLoad</code> stores the real address in the slot at <code>0x10700</code>, XORed with the same constant, before registering — so the real <code>bind</code> and <code>open</code> sit one indirection behind the registration table.</p>
-          <div class="note">
-            If you hook <code>RegisterNatives</code> with Frida, it prints the trampolines, not <code>bind</code> and <code>open</code>. Stepping through either one reaches the real function after the <code>jmp rax</code>, and the XOR constant is the <code>movabs</code> immediate.
-          </div>
-          <p>The arithmetic is noisy on purpose. In the hash, gate A and the VM handlers, most additions, subtractions and bitwise operations are linear mixed boolean-arithmetic sums. This one is an addition:</p>
-          <pre><code>static inline uint64_t mba_add(uint64_t a, uint64_t b)
+          <p>The APK carries <code>libdeskrt.so</code> for arm64-v8a and x86_64. Both are stripped and have no <code>.comment</code> section, and the listings below are the arm64 build in IDA 9.5.</p>
+          <p>The Exports tab has a single entry, <code>JNI_OnLoad</code>. The imports are eight libc functions, and nothing in the Strings window reads as a class name or a JNI signature.</p>
+          <p>IDA already knows the prototype of <code>JNI_OnLoad</code>. With the local behind <code>GetEnv</code> retyped as <code>JNIEnv *</code> and renamed <code>env</code>, and the array handed to <code>RegisterNatives</code> retyped as <code>JNINativeMethod[2]</code> and renamed <code>methods</code>, Hex-Rays gives:</p>
+          <pre><code>jint JNI_OnLoad(JavaVM *vm, void *reserved)
 {
-    return 0x9145B5806F913F6FULL * HIDE(~(a &amp; b)) + 0xBB15F44B682EBFDFULL * HIDE((a &amp; ~b)) + 0x66940AA5ACCFEE70ULL * HIDE((~a &amp; b)) + 0xAB7E165A44A12E91ULL * HIDE((a | ~b)) + 0xC33C34254BCD9200ULL * HIDE(~(a | b)) + 0x08263FD9E39ED222ULL * HIDE((a | b)) + 0x4C5BA9CBD7BFFF4FULL * HIDE((a &amp; b));
+  jint v2; // w19
+  jclass v3; // x0
+  void *v4; // x23
+  JNINativeMethod methods[2]; // [xsp+0h] [xbp-110h] BYREF
+  _BYTE v7[32]; // [xsp+30h] [xbp-E0h] BYREF
+  _BYTE v8[32]; // [xsp+50h] [xbp-C0h] BYREF
+  _BYTE v9[32]; // [xsp+70h] [xbp-A0h] BYREF
+  _BYTE v10[32]; // [xsp+90h] [xbp-80h] BYREF
+  _BYTE v11[32]; // [xsp+B0h] [xbp-60h] BYREF
+  _BYTE v12[32]; // [xsp+D0h] [xbp-40h] BYREF
+  _BYTE v13[32]; // [xsp+F0h] [xbp-20h] BYREF
+  JNIEnv *env; // [xsp+128h] [xbp+18h] BYREF
+
+  if ( (*vm)-&gt;GetEnv(vm, (void **)&amp;env, 65542) != 0 )
+    return -1;
+  sub_6448(v7, 0x20u, 0);
+  sub_6448(v8, 0x20u, 1);
+  sub_6448(v9, 0x20u, 2);
+  sub_6448(v10, 0x20u, 3);
+  sub_6448(v11, 0x20u, 4);
+  sub_6448(v12, 0x20u, 5);
+  sub_6448(v13, 0x20u, 6);
+  v3 = (*env)-&gt;FindClass(env, v7);
+  if ( v3 != nullptr &amp;&amp; (v4 = v3, qword_FCC8 = (__int64)(*env)-&gt;GetStaticMethodID(env, v3, v12, v13), qword_FCC8 != 0) )
+  {
+    qword_FCD0 = (unsigned __int64)sub_77B8 ^ 0x5A17C3E9B2D4F681LL;
+    qword_FCD8 = (unsigned __int64)sub_7840 ^ 0x5A17C3E9B2D4F681LL;
+    methods[0].name = v8;
+    methods[0].signature = v9;
+    methods[0].fnPtr = sub_79D0;
+    methods[1].name = v10;
+    methods[1].signature = v11;
+    methods[1].fnPtr = sub_79F0;
+    if ( (*env)-&gt;RegisterNatives(env, v4, methods, 2) != 0 )
+      v2 = -1;
+    else
+      v2 = 65542;
+  }
+  else
+  {
+    v2 = -1;
+  }
+  sub_64D4(v7, 224);
+  return v2;
 }</code></pre>
-          <p><code>HIDE</code> is an empty <code>asm</code> barrier, so the compiler cannot fold the sum back into one instruction.</p>
-          <p>The constants look random until you evaluate the sum on the four rows of the one-bit truth table — after that, it is an addition. Testing on random inputs names the operation just as quickly, and SiMBA does it symbolically. The sums are inlined everywhere, so the work is pattern matching, and once the patterns are recognized the rest of the library reads normally.</p>
+          <p><code>sub_6448</code> decrypts seven strings onto the stack with the same kind of LCG keystream as the dex table, under a different seed and salt. They are the class <code>n6</code>, then a name and a signature for each of <code>a</code>, <code>b</code> and <code>c</code>. <code>c</code> is looked up with <code>GetStaticMethodID</code>, <code>a</code> and <code>b</code> are registered, and <code>sub_64D4</code> wipes all 224 bytes. The labels for the hash calls below (<code>w</code>, <code>k1</code>, <code>k2</code> and <code>flag</code>) come out of the same encrypted string data.</p>
+          <p>The two function pointers in <code>methods</code> are trampolines:</p>
+          <pre><code>__int64 sub_79D0()
+{
+  return ((__int64 (*)(void))(qword_FCD0 ^ 0x5A17C3E9B2D4F681LL))();
+}
+
+__int64 sub_79F0()
+{
+  return ((__int64 (*)(void))(qword_FCD8 ^ 0x5A17C3E9B2D4F681LL))();
+}</code></pre>
+          <p><code>JNI_OnLoad</code> stores each real address in its own slot, XORed with the same constant, right before registering — <code>sub_77B8</code> is <code>bind</code> and <code>sub_7840</code> is <code>open</code>, one indirection behind the registration table.</p>
+          <div class="note">
+            If you hook <code>RegisterNatives</code> with Frida, it prints the trampolines, not <code>bind</code> and <code>open</code>. Stepping through either one reaches the real function at its final branch, and the XOR constant is the one in the decompiled trampoline.
+          </div>
+          <p>The arithmetic is noisy on purpose. Through most of the library — the hash, gate A and the VM handlers, all described below — additions, subtractions and bitwise operations are mostly linear mixed boolean-arithmetic sums. This is the first statement in the loop of <code>sub_5890</code>, the permutation described below, as Hex-Rays prints it:</p>
+          <pre><code>v7 = 0x9145B5806F913F6FLL * ~(v2 &amp; v1)
+   - 0x44EA0BB497D14021LL * (v2 &amp; ~v1)
+   + 0x66940AA5ACCFEE70LL * (v1 &amp; ~v2)
+   - 0x5481E9A5BB5ED16FLL * (v2 | ~v1)
+   - 0x3CC3CBDAB4326E00LL * ~(v2 | v1)
+   + 0x8263FD9E39ED222LL * (v2 | v1)
+   + 0x4C5BA9CBD7BFFF4FLL * (v2 &amp; v1);</code></pre>
+          <p>The constants look random until you evaluate the sum on the four rows of the one-bit truth table — after that, it is <code>v2 + v1</code>. Testing on random inputs names the operation just as quickly, and SiMBA does it symbolically.</p>
+          <p>No sum is ever folded back into one instruction — in the challenge source, the bitwise operand of every term goes through an empty <code>asm</code> barrier. The sums are inlined everywhere, so the work is pattern matching, and once the patterns are recognized the rest of the library reads normally.</p>
           <p>Underneath is one permutation of four 64-bit words, ten rounds of:</p>
           <pre><code>s0 += s1; s3 = rotl(s3 ^ s0, r0)
 s2 += s3; s1 = rotl(s1 ^ s2, r1)
@@ -350,27 +406,30 @@ s0 += s1; s3 = rotl(s3 ^ s0, r2)
 s2 += s3; s1 = rotl(s1 ^ s2, r3)
 s0 ^= rc
 swap(s1, s3)</code></pre>
-          <p>The rotations and round constants change per build and sit in <code>.rodata</code>. A sponge over the permutation is the hash, and a counter construction is the stream cipher.</p>
+          <p>The rotations and round constants are generated for this challenge instance, seeded from the flag and the certificate, and sit in <code>.rodata</code>. A sponge over the permutation is the hash, and a counter construction is the stream cipher.</p>
           <p>Each stage file is <code>nonce(16) || body || tag(16)</code> — the tag comes from the same hash, under a key whose first word is XORed with a constant. A small xorshift-multiply mixer, <code>scramble</code>, drives gate A's round keys and most of the VM.</p>
-          <p><code>bind</code> turns the three platform values into the word everything else is keyed by:</p>
+          <p>bind turns the three platform values into W, the word that keys gate A and the first stage key (and through it the second), and picks the VM's successors:</p>
           <pre><code>W = first 8 bytes (little endian) of H(key = "w", le64(seal) || u8(load index) || sha256(cert))</code></pre>
-          <p><code>open</code> checks for 64 hex digits, parses the first 16 as a big-endian A and runs it through four rounds:</p>
-          <pre><code>static uint64_t front_gate(uint64_t a, uint64_t w)
-{
-    uint64_t k = w, x = mba_xor(a, w);
-    for (int i = 0; i &lt; 4; i++) {
-        k = scramble(mba_add(k, STEP_MUL));
-        x *= k | 1;
-        x = mba_xor(x, x &gt;&gt; (29 - 3 * i));
-        x = rotl64(x, (unsigned)(k &gt;&gt; 58));
-        x = mba_add(x, k);
-    }
-    return x;
-}</code></pre>
+          <p><code>open</code> checks for 64 hex digits, parses the first 16 as a big-endian A and runs it through four rounds. With the sums folded back into plain operators, the loop is:</p>
+          <pre><code>uint64_t k = w, x = a ^ w;
+for (int i = 0; i &lt; 4; i++) {
+    k = scramble(k + STEP_MUL);
+    x *= k | 1;
+    x ^= x &gt;&gt; (29 - 3 * i);
+    x = rotl64(x, k &gt;&gt; 58);
+    x += k;
+}
+return x;</code></pre>
           <p>The result is compared with a 64-bit constant. Every operation in the round is a bijection, so the round runs backwards — subtract <code>k</code>, rotate right, undo the xorshift by shifting repeatedly, and multiply by the inverse of the odd factor mod 2<sup>64</sup>.</p>
-          <p><code>STEP_MUL</code> is an odd constant compiled into the code as an immediate, and the VM uses the same one.</p>
+          <p><code>STEP_MUL</code> is an odd constant, <code>0x51443AB33D0C895D</code>, that shows up as an immediate inside the decompiled sums, and the VM uses the same one.</p>
           <p>A and W together key the first stage:</p>
           <pre><code>K1 = H(key = "k1", le64(A) || le64(W))</code></pre>
+          <p>Every stage file ends in a 16-byte tag from the same hash, so a guess at W can be checked offline. Each of the four possible platform words gives its own A through the inverted gate A, and only one of them leads to a K1 that opens <code>0.dat</code>:</p>
+          <pre><code>seal=fnv           index=0  W=fa2adc2891b353a3  0.dat tag bad
+seal=fnv           index=1  W=6b1a3c83cc9430e8  0.dat tag OK
+seal=rotl(fnv,17)  index=0  W=a48e81a211ecc5f1  0.dat tag bad
+seal=rotl(fnv,17)  index=1  W=1f71adf2855d0a39  0.dat tag bad</code></pre>
+          <p>That shortcut is legitimate, and it skips the platform reasoning in Step 2 entirely. It still needs every primitive in this step — gate A inverted for each candidate, and K1 and the tag from the same hash.</p>
         </section>
 
         <section id="vm">
@@ -378,10 +437,10 @@ swap(s1, s3)</code></pre>
           <p>Opened with K1, <code>0.dat</code> is a program for a small register machine, built along the lines of Google's Pairip.</p>
           <p>A 16-byte header (entry, instruction count, data size, input offset) is followed by 16-byte instructions and a data segment. The opcode table, the masks and the register encoding all derive from one seed — the stage key's last eight bytes, read little-endian.</p>
           <p>The opcode table starts as <code>i % 27</code> for every byte value and is shuffled by Fisher-Yates, drawing <code>j = scramble(state) % (i + 1)</code> after each <code>state += STEP_MUL</code>. Several bytes decode to the same operation, and the mapping changes with every stage — an opcode recovered in one program means nothing in the next.</p>
-          <p>Bytes 0 to 7 of instruction <code>i</code> are XORed with <code>m0 = scramble(seed + i * STEP_MUL)</code>, and bytes 8 to 15 with <code>m1 = scramble(m0 ^ seed)</code>. Each register field stores <code>(r - scramble(seed ^ i)) mod 16</code> in its low nibble under a random high nibble, so one register has a different encoding in every slot.</p>
+          <p>Bytes 0 to 7 of the instruction in slot <code>i</code> are XORed with <code>m0 = scramble(seed + i * STEP_MUL)</code>, and bytes 8 to 15 with <code>m1 = scramble(m0 ^ seed)</code>. Each register field stores <code>(r - scramble(seed ^ i)) mod 16</code> in its low nibble under a random high nibble, so one register has a different encoding in every slot.</p>
           <p>There is no program counter increment: every instruction carries two successors, and the real one is chosen by bit 7 of <code>scramble(W ^ i * STEP_MUL)</code>.</p>
-          <p>For <code>jf</code> that bit is also XORed with the flag, and the other successor is the branch target. For everything else the other successor points at a random slot. Close to a quarter of the slots are noise, and the real instructions are shuffled among them, so a linear sweep shows the real instructions out of order, with junk in between.</p>
-          <p>There are 27 operations: the usual arithmetic, loads and stores into a 4 KB data area, <code>ceq</code>, <code>cltu</code>, <code>jf</code>, <code>par</code>, <code>halt</code> and <code>ext</code>. <code>ext</code> calls <code>n6.c</code> through JNI, so part of every program's work happens in Kotlin, and the full table never exists in native memory.</p>
+          <p>For <code>jf</code> that bit is also XORed with the compare flag set by <code>ceq</code> or <code>cltu</code>, and the other successor is the branch target. For everything else the other successor points at a random slot. Close to a quarter of the slots are noise, and the real instructions are shuffled among them, so a linear sweep shows the real instructions out of order, with junk in between.</p>
+          <p>There are 27 operations: the usual arithmetic, loads and stores into a 4 KiB data area, <code>ceq</code>, <code>cltu</code>, <code>jf</code>, <code>par</code>, <code>halt</code> and <code>ext</code>. <code>ext</code> calls <code>n6.c</code> through JNI. Part of every program's work happens in Kotlin, and the full palette never exists in native memory.</p>
           <p>The programs are obfuscated a second time at the assembly level. About 60% of the bitwise and additive operations become MBA sequences, dead instructions write to <code>r10</code> to <code>r15</code>, and opaque <code>ceq rX, rX</code> branches guard blocks that never run.</p>
           <p>The values that matter always end up in <code>r0</code> to <code>r9</code>. A trace that keeps only the writes to those ten registers still shows the real data flow.</p>
         </section>
@@ -391,12 +450,31 @@ swap(s1, s3)</code></pre>
           <h3>Gate B</h3>
           <p>The first program loads the next 24 hex digits, B, as three little-endian 32-bit words, and runs ten rounds of a three-word network with the palette as its S-box:</p>
           <pre><code>t = palette(w0)                 # ext channel 0, byte by byte
-u = w1 ^ rotl32(t + k0, ra)
-v = (w2 ^ k1) + rotl32(u, rb)
+u = w1 ^ rotl32(t + c0, ra)
+v = (w2 ^ c1) + rotl32(u, rb)
 (w0, w1, w2) = (u, v, t)</code></pre>
-          <p><code>k0</code> is read from the data segment, <code>k1</code>, <code>ra</code> and <code>rb</code> are immediates, and the output is compared with three target words. With the round parameters read off a trace, each round inverts directly:</p>
-          <pre><code>w2 = (v - rotl32(u, rb)) ^ k1
-w1 = u ^ rotl32(t + k0, ra)
+          <p><code>c0</code> is read from the data segment; <code>c1</code>, <code>ra</code> and <code>rb</code> are immediates; and the output is compared with three target words.</p>
+          <p>The round parameters come from a trace. Running the program in a Python model of the VM — the one in <code>solve.py</code> — and keeping only the writes to <code>r0</code> to <code>r9</code>, the start of the first round reads like this, with the filler cut:</p>
+          <pre><code>ld32   r3, [0x0048]
+...
+ext    r4, ch0(r4)
+...
+ext    r4, ch0(r4)
+...
+ext    r4, ch0(r4)
+...
+ext    r4, ch0(r4)
+...
+ld32   r5, [0x0100]
+...
+rol32  r4, r4, 8
+...
+li     r6, 0x978644ad
+...
+rol32  r4, r2, 29</code></pre>
+          <p>The <code>ld32</code> from <code>0x0048</code> is the third input word. The four <code>ext</code> calls on channel 0 are the palette lookups, one per byte. The <code>ld32</code> from <code>0x0100</code> is <code>c0</code>, the first <code>rol32</code> gives <code>ra</code> = 8, the <code>li</code> into <code>r6</code> is <code>c1</code>, and the second <code>rol32</code> gives <code>rb</code> = 29. Every round has the same shape, so each one inverts directly:</p>
+          <pre><code>w2 = (v - rotl32(u, rb)) ^ c1
+w1 = u ^ rotl32(t + c0, ra)
 w0 = inverse_palette(t)</code></pre>
           <p>B and K1 then key the second stage:</p>
           <pre><code>K2 = H(key = "k2", K1 || B)</code></pre>
@@ -414,14 +492,14 @@ x = rotl32(x, r)</code></pre>
         if ((x + ((x * x) | 5)) &amp; M32) &amp; low != y &amp; low:
             x |= 1 &lt;&lt; bit
     return x</code></pre>
-          <p>Undo the rotation, XOR the palette word back out, invert the T-function, then invert the matrix by Gaussian elimination. Four rounds back from the target words, that gives C.</p>
+          <p>Undo the rotation, XOR the palette word back out, invert the T-function, then invert the matrix by Gaussian elimination. Running four rounds back from the target words gives C.</p>
           <p>One check runs after both programs. <code>open</code> hashes the full 64-character key under the label <code>flag</code> and compares it with a 32-byte constant, so the three parts are also verified as one string before the app shows <code>License activated. Welcome back.</code></p>
         </section>
 
         <section id="solve">
           <h2>Step 6 — solve.py</h2>
-          <p>The script works offline from the APK, the <code>build_channel</code> resource and the constants recovered once from <code>libdeskrt.so</code> — the rotations and round constants of the permutation, the hash IV, the multipliers and shifts of <code>scramble</code>, <code>STEP_MUL</code>, the tag constant and the gate A target.</p>
-          <p>The script reads the certificate out of the APK Signing Block and builds the palette. W comes out for load index 1 and the unrotated seal, gate A is inverted, and both stages are opened and run in a Python model of the VM — with the relay answered from the palette.</p>
+          <p>The script works offline from the APK and <code>recovered.json</code>, which holds the <code>build_channel</code> string and the constants recovered once from <code>libdeskrt.so</code> — the rotations and round constants of the permutation, the hash IV, the multipliers and shifts of <code>scramble</code>, <code>STEP_MUL</code>, the tag constant and the gate A target.</p>
+          <p>The script reads the certificate out of the APK Signing Block and builds the palette. It computes W for load index 1 and the unrotated seal and inverts gate A. Then it opens <code>0.dat</code> with K1 and runs it in the Python model of the VM, with each <code>ext</code> call to <code>n6.c</code> answered from the palette. Inverting that program gives B, and B gives K2, which opens <code>1.dat</code> for the same treatment.</p>
           <p>The trace, filtered to the live registers <code>r0</code> to <code>r9</code>, gives every round parameter or the address it is loaded from, and the two inversions give B and C. The script loads <code>recovered.json</code> from its own directory and needs Python 3.8 or later.</p>
           <p><code>recovered.json</code>:</p>
           <pre><code>{
@@ -750,16 +828,15 @@ if __name__ == "__main__":
           <p>Expected output:</p>
           <pre><code>W = 6b1a3c83cc9430e8  A = &lt;16 hex chars&gt;  B = &lt;24 hex chars&gt;  C = &lt;24 hex chars&gt;
 CTF{&lt;64 hex chars&gt;}</code></pre>
-          <p>On the Android 17 image, the 64 hex digits typed into the license screen, with or without dashes and in either case, answer <code>License activated. Welcome back.</code></p>
+          <p>Typed into the license screen on the Android 17 image, with or without dashes and in either case, the 64 hex digits get <code>License activated. Welcome back.</code></p>
         </section>
 
         <section id="repack">
           <h2>Why a repackaged build never activates</h2>
           <p>Lowering <code>targetSdk</code> is the usual way to opt an app out of new platform restrictions — here it changes W twice.</p>
-          <p><code>System.load</code> accepts the writable copy, so the load index drops to 0, and the reflective write to <code>STAMP</code> goes through, so the seal is rotated. Signed with the original release key, that build computes the third of the four platform words.</p>
-          <p>A player's repack also has to be re-signed, and that breaks it from the other side. The certificate's digest feeds W and the palette, so a re-signed APK gets a different W and a different S-box — it matches none of the four, and neither stage opens.</p>
-          <p>Neither build crashes. Both install and run on the Android 17 image, and both answer the real key with <code>Activation failed.</code> One was rebuilt from the same assets with <code>targetSdk 36</code>, the other re-signed with a fresh key.</p>
-          <p>A patched app that is meant to accept the key has to reproduce W anyway, which leads back to the platform values.</p>
+          <p><code>System.load</code> accepts the writable copy, so the load index drops to 0, and the reflective write to <code>k4.a</code> goes through, so the seal comes back rotated. Even signed with the original release key, which only the author has, that build would compute the third of the four platform words.</p>
+          <p>A player's repack also has to be re-signed, and that breaks it from the other side. The certificate's digest feeds W and the palette, so a re-signed APK gets a different W and a different palette. It matches none of the four, so gate A already rejects the real key and neither stage is ever opened.</p>
+          <p>The app does not crash either way. A build repackaged with a lower <code>targetSdk</code>, or re-signed, still installs and runs on the Android 17 image, and answers the real key with <code>Activation failed.</code></p>
         </section>
 
       </article>

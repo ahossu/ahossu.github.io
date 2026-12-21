@@ -153,8 +153,8 @@
           <h1>METAFRAME (TU Delft CTF 2026) — Coroutine Line Numbers as an AES Key</h1>
           <p class="post-subtitle">
             A release build of a Kotlin notes app with one encrypted payload inside. The AES key is the
-            hash of sixteen source line numbers, which the app collects at runtime from its own coroutine
-            stack frames. Those numbers live in <code>@DebugMetadata</code>. R8 kept the annotation but
+            hash of sixteen source line numbers, which the app collects at runtime from stack trace
+            elements of its own coroutine. Those numbers live in <code>@DebugMetadata</code>. R8 kept the annotation but
             renamed the field the Kotlin runtime needs to index it, so the shipped app decrypts garbage
             and the key has to be rebuilt from the bytecode.
           </p>
@@ -187,13 +187,13 @@
         <section id="setup">
           <h2>Challenge setup</h2>
           <p>You get <code>notesync.apk</code>, 708,454 bytes, and nothing to connect to. The app is NoteSync 2.1.4, package <code>com.notesync.app</code>, a release build with R8 applied, <code>minSdk 26</code>, <code>targetSdk 35</code>, not debuggable. There is no native code and no <code>INTERNET</code> permission.</p>
-          <p>According to the description, the last payload is still inside the app, encrypted. Its owner believed the key comes from something that would not survive decompilation. An instrumented copy only decrypted garbage — so either the key source behaves differently on other devices, or this is not the build the handler tested.</p>
+          <p>According to the description, the last payload is still inside the app, encrypted. The operative believed the key comes from something inside the app that would not survive decompilation. An instrumented copy only decrypted garbage — so either the key source behaves differently on other devices, or this is not the build the handler tested.</p>
           <p>The screen agrees with that. The status line reads <code>PAYLOAD ENCRYPTED — OFFLINE</code> above a <code>DECRYPT</code> button, and pressing the button replaces the status with 48 bytes of noise, decoded as UTF-8.</p>
         </section>
 
         <section id="decrypt">
           <h2>Step 1 — the decrypt path</h2>
-          <p>The button starts a coroutine that switches to <code>Dispatchers.IO</code> and calls <code>Y.c.a</code> (<code>SyncManager.processSession</code> after R8) and then a decrypt that R8 inlined into the coroutine body. jadx 1.5.7 renders the end of it like this:</p>
+          <p>The button starts a coroutine that switches to <code>Dispatchers.IO</code> and calls <code>Y.c.a</code>, then a decrypt that R8 inlined into the body of the <code>withContext</code> block. <code>Y.c.a</code> is R8's name for <code>SyncManager.processSession</code>, which <code>@DebugMetadata</code> on <code>Y.b</code> still spells out. jadx 1.5.7 renders the end of that <code>withContext</code> block like this:</p>
           <pre><code>    byte[] bArrDigest = MessageDigest.getInstance("SHA-256").digest(bArr);
     g.d(bArrDigest, "digest(...)");
     byte[] bArrCopyOf = Arrays.copyOf(bArrDigest, 16);
@@ -203,7 +203,7 @@
     byte[] bArrDoFinal = cipher.doFinal(cVar.f542e);
     g.d(bArrDoFinal, "doFinal(...)");
     return new String(bArrDoFinal, n0.a.f1859a);</code></pre>
-          <p>AES-128 in CTR mode, with the first 16 bytes of a SHA-256 as the key. The IV and the 48-byte ciphertext are <code>fill-array-data</code> payloads in <code>Y.c.&lt;init&gt;</code>, next to a sixteen-entry <code>int[]</code> plan with values from 0 to 7.</p>
+          <p><code>cVar</code> is the <code>Y.c</code> instance: <code>f541d</code> is the IV, <code>f542e</code> the ciphertext, and <code>bArr</code> holds the sixteen trace entries cast to bytes. The cipher is AES-128 in CTR mode, with the first 16 bytes of a SHA-256 as the key. The IV and the 48-byte ciphertext are <code>fill-array-data</code> payloads in <code>Y.c.&lt;init&gt;</code>, next to a sixteen-entry <code>int[]</code> plan with values from 0 to 7.</p>
           <p>The hashed bytes come from a trace array, also in <code>Y.c</code>. Each step of the session goes through one small method, <code>Y.c.b(String, Y.b)</code>, which jadx decompiles correctly:</p>
           <pre><code>public final Integer b(String str, b bVar) {
     StackTraceElement stackTraceElementS = bVar.s();
@@ -215,7 +215,7 @@
     }
     return new Integer(str.length());
 }</code></pre>
-          <p>The string argument only contributes its length — and nothing uses that. What goes into the trace is the line number of a stack trace element, taken from <code>bVar</code> — the continuation of <code>processSession</code>, class <code>Y.b</code>. Sixteen calls give sixteen line numbers, each cast to a byte before hashing.</p>
+          <p>The string argument only contributes its length, which <code>processSession</code> adds into a total that the caller discards. What goes into the trace is the line number of a stack trace element, taken from <code>bVar</code> — the continuation of <code>processSession</code>, class <code>Y.b</code>. Sixteen calls give sixteen line numbers, each cast to a byte before hashing.</p>
         </section>
 
         <section id="metadata">
@@ -224,23 +224,10 @@
           <pre><code>Class #305 annotations:
 Annotations on class
   VISIBILITY_RUNTIME Lkotlin/coroutines/jvm/internal/DebugMetadata; c="com.notesync.app.SyncManager" f="SyncManager.kt" i={ 0 1 2 3 4 5 6 7 } l={ 20 24 29 32 37 40 45 50 } m="processSession" n={ "this" "this" "this" "this" "this" "this" "this" "this" } s={ "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" }</code></pre>
-          <p>The stdlib reads five of those elements here — <code>v</code>, <code>l</code>, <code>c</code>, <code>m</code> and <code>f</code>. <code>i</code>, <code>n</code> and <code>s</code> describe spilled variables and play no part.</p>
+          <p>The stdlib reads <code>l</code>, <code>c</code>, <code>m</code> and <code>f</code> here, plus <code>v</code>, which is not encoded and defaults to 1. <code>i</code>, <code>n</code> and <code>s</code> describe spilled variables and play no part.</p>
           <p><code>l</code> is the one that matters. That array holds the source line of every suspension point in <code>processSession</code>, indexed by the state machine's <code>label</code> minus one, and the stdlib reads the current <code>label</code> out of the continuation by reflection.</p>
-          <p>In the source, those lines are the eight branches of a <code>when</code>, with blank lines between them that make the gaps irregular:</p>
-          <pre><code>18        for (phase in plan) {
-19            total += when (phase) {
-20                3 -&gt; syncStep("data")
-24                0 -&gt; syncStep("init")
-29                6 -&gt; syncStep("ack")
-32                1 -&gt; syncStep("auth")
-37                5 -&gt; syncStep("hash")
-40                2 -&gt; syncStep("cert")
-45                7 -&gt; syncStep("seal")
-50                else -&gt; syncStep("sign")</code></pre>
-          <p>Kotlin numbers suspension points in the order the calls appear in the compiled method, and for this <code>when</code> that is source order. Label 1 is line 20, label 2 is line 24, and so on up to label 8 at line 50.</p>
-          <p>The annotation itself survives decompilation untouched — jadx 1.5.7 prints it on <code>Y.b</code>:</p>
-          <pre><code>@DebugMetadata(c = "com.notesync.app.SyncManager", f = "SyncManager.kt", i = {0, 1, 2, 3, 4, 5, 6, 7}, l = {20, 24, 29, 32, 37, 40, 45, 50}, m = "processSession", n = {"this", "this", "this", "this", "this", "this", "this", "this"}, s = {"L$0", "L$0", "L$0", "L$0", "L$0", "L$0", "L$0", "L$0"})</code></pre>
-          <p>What does not survive is everything that would make those numbers easy to place. The dex line table no longer has the real lines. In the app's own methods, R8 replaced every position with the dex pc plus one — the constructor of <code>Y.b</code> reads:</p>
+          <p>So label 1 is line 20, label 2 is line 24, and so on up to label 8 at line 50. jadx 1.5.7 prints the same annotation on <code>Y.b</code> — this part survives decompilation.</p>
+          <p>What does not survive is everything that would make those numbers easy to place. The dex line table no longer has the real lines. R8 replaced every position with the dex pc plus one, in all of the app's methods and most library ones — the constructor of <code>Y.b</code> reads:</p>
           <pre><code>      positions     :
         0x0000 line=1
         0x0001 line=2
@@ -265,37 +252,44 @@ public final java.lang.Object a(d0.c r12) {
     */
     throw new UnsupportedOperationException("Method not decompiled: Y.c.a(d0.c):java.lang.Object");
 }</code></pre>
-          <p>jadx 1.4.6 fails on the same method with <code>Code decompiled incorrectly</code>. The table has to come from dexdump or smali.</p>
-          <p>Inside the loop, the current plan value goes into <code>v12</code> and runs through a chain of <code>if-eq</code> tests. Every branch stores its label into <code>Y.b.k</code> (the renamed <code>label</code>) right before the call:</p>
-          <pre><code>00ae: if-ge v5, v4, 01b3 // +0105
-00b0: aget v12, v6, v5
-00b2: const/4 v8, #int 2 // #2
-00b3: if-eqz v12, 0194 // +00e1
-00b5: if-eq v12, v3, 0177 // +00c2
-00b7: const/4 v9, #int 6 // #6
-00b8: if-eq v12, v8, 015b // +00a3
-00ba: const/4 v8, #int 3 // #3
-00bb: if-eq v12, v8, 013f // +0084
-00bd: const/4 v10, #int 5 // #5
-00be: if-eq v12, v10, 0121 // +0063
-00c0: if-eq v12, v9, 0103 // +0043
-00c2: const/4 v8, #int 7 // #7
-00c3: if-eq v12, v8, 00e5 // +0022
-00c5: iput-object v7, v0, LY/b;.d:LY/c; // field@0227
-00c7: iput-object v6, v0, LY/b;.e:[I // field@0228
-00c9: iput v5, v0, LY/b;.f:I // field@0229
-00cb: iput v4, v0, LY/b;.g:I // field@022a
-00cd: iput v2, v0, LY/b;.h:I // field@022b
-00cf: const/16 v12, #int 8 // #8
-00d1: iput v12, v0, LY/b;.k:I // field@022e
-00d3: const-string v12, "sign" // string@16d2
-00d5: invoke-virtual {v7, v12, v0}, LY/c;.b:(Ljava/lang/String;LY/b;)Ljava/lang/Integer; // method@043d
-...
-00ef: iput v8, v0, LY/b;.k:I // field@022e
-00f1: const-string v12, "seal" // string@1539
-00f3: invoke-virtual {v7, v12, v0}, LY/c;.b:(Ljava/lang/String;LY/b;)Ljava/lang/Integer; // method@043d</code></pre>
-          <p>The fall-through case is plan value 4 — it stores label 8 and calls <code>sign</code>. <code>v3</code> holds 1, set near the top of the method.</p>
-          <p><code>v8</code> is the register to watch. It holds 2, then 3, then 7 as the chain goes on, so <code>iput v8</code> in the <code>seal</code> branch stores 7, not the 2 it held when the chain started. Read carefully, branch by branch, the chain gives:</p>
+          <p>jadx 1.4.6 fails on the same method with <code>Code decompiled incorrectly</code>. IDA 9.5 does better. It lists the method as <code>c.a@LL_1</code>, and its Dalvik decompiler turns it into a <code>switch</code> on the current plan value, where every case stores its label into <code>Y.b.k</code> (the renamed <code>label</code>) right before the call. The spill stores repeat in every case and are cut here:</p>
+          <pre><code>v11 = a[f];
+if ( v11 != 0 )
+{
+  switch ( v11 )
+  {
+    case 1:
+      v2.d = d;
+      v2.e = (int[])a;
+      v2.f = f;
+      v2.g = g;
+      v2.h = h;
+      v2.k = 4;
+      i = d.b("auth", v2);
+      if ( i == v5 )
+        return v5;
+      break;
+    case 2:
+      ...
+      v2.k = 6;
+      i = d.b("cert", v2);
+      ...
+    default:
+      ...
+      v2.k = 8;
+      i = d.b("sign", v2);
+      ...
+  }
+}
+else
+{
+  ...
+  v2.k = 2;
+  i = d.b("init", v2);
+  ...
+}</code></pre>
+          <p><code>v2</code> is the <code>Y.b</code> continuation, <code>d</code> the <code>Y.c</code> instance — so <code>d.b</code> is <code>Y.c.b</code> from Step 1 — <code>a</code> the plan and <code>f</code> the index into it. <code>v5</code> is the <code>COROUTINE_SUSPENDED</code> marker a suspended call returns.</p>
+          <p>Plan value 0 takes the <code>else</code> branch, and 4 falls into <code>default</code>. Reading all eight cases gives the table:</p>
           <pre><code>plan value   branch   label   l[label-1]
 0            init     2       24
 1            auth     4       32
@@ -305,17 +299,31 @@ public final java.lang.Object a(d0.c r12) {
 5            hash     5       37
 6            ack      3       29
 7            seal     7       45</code></pre>
-          <p>The resume <code>packed-switch</code> at the top of <code>Y.c.a</code>, which maps each label back to its call site on re-entry, confirms the label-to-branch half of the table and makes a good cross-check.</p>
-          <p>Applied to the plan <code>{0,1,2,3,2,4,5,3,6,7,4,6,1,5,7,0}</code>, it gives the trace — <code>24, 32, 40, 20, 40, 50, 37, 20, 29, 45, 50, 29, 32, 37, 45, 24</code>. SHA-256 of those sixteen bytes, cut to 16 bytes, is the AES key.</p>
           <div class="note">
-            The table can also be skipped. <code>l</code> and the plan are both visible in jadx, and trying all 8! = 40,320 mappings from plan value to label produces exactly one plaintext that starts with <code>TUDCTF{</code> — in under a second.
+            The same table comes out of dexdump or smali, with one trap. The bytecode tests the plan value with a chain of <code>if-eqz</code> and <code>if-eq</code> and reuses <code>v8</code> for the constants 2, 3 and 7. Three branches store <code>v8</code> as their label — <code>init</code> stores 2, <code>ack</code> stores 3 (its own test compares against <code>v9</code>, which holds 6), and <code>seal</code> stores 7. Assume <code>v8</code> still holds 2, and both <code>ack</code> and <code>seal</code> come out wrong.
+          </div>
+          <p>The challenge source, which is not in the APK, agrees. The eight branches of a <code>when</code> sit on those lines, with blank lines between them that make the gaps irregular:</p>
+          <pre><code>18        for (phase in plan) {
+19            total += when (phase) {
+20                3 -&gt; syncStep("data")
+24                0 -&gt; syncStep("init")
+29                6 -&gt; syncStep("ack")
+32                1 -&gt; syncStep("auth")
+37                5 -&gt; syncStep("hash")
+40                2 -&gt; syncStep("cert")
+45                7 -&gt; syncStep("seal")
+50                else -&gt; syncStep("sign")</code></pre>
+          <p>kotlinc numbers suspension points in the order the calls appear in the JVM bytecode it emits, which for this <code>when</code> is source order. D8 and R8 reorder the blocks in the dex later, but the label constants stay.</p>
+          <p>Applied to the plan <code>{0,1,2,3,2,4,5,3,6,7,4,6,1,5,7,0}</code>, the table gives the trace — <code>24, 32, 40, 20, 40, 50, 37, 20, 29, 45, 50, 29, 32, 37, 45, 24</code>. The first 16 bytes of SHA-256 over those 16 bytes are the AES key.</p>
+          <div class="note">
+            The table can also be skipped. <code>l</code> and the plan are both visible in jadx, and all 8! = 40,320 mappings from plan value to label can be tried. Exactly one gives a plaintext that starts with <code>TUDCTF{</code>, and the whole search takes about a second.
           </div>
         </section>
 
         <section id="solve">
           <h2>Step 4 — solve.py</h2>
-          <p>The script parses every <code>@DebugMetadata</code> annotation in the dex and scans it for byte and int <code>fill-array-data</code> payloads of 8 to 256 entries. Then it tries each eight-entry <code>l</code> against each plan, IV and ciphertext until a plaintext starts with <code>TUDCTF{</code>.</p>
-          <p><code>LABEL_OF</code>, the plan-value-to-label table, is hardcoded from the if-chain above. Everything else comes out of the dex. pycryptodome is the only dependency.</p>
+          <p>The script parses every <code>@DebugMetadata</code> annotation in the dex and scans the dex for byte and int <code>fill-array-data</code> payloads of 8 to 256 entries. Then it tries each eight-entry <code>l</code> against each plan, IV and ciphertext until a plaintext starts with <code>TUDCTF{</code>.</p>
+          <p><code>LABEL_OF</code>, the plan-value-to-label table, is hardcoded from the table above. Everything else comes out of the dex. pycryptodome is the only dependency.</p>
           <pre><code>import hashlib
 import re
 import struct
@@ -471,6 +479,8 @@ def main(apk):
 
 if __name__ == '__main__':
     main(sys.argv[1] if len(sys.argv) &gt; 1 else 'chal/notesync.apk')</code></pre>
+          <p>It takes the APK's path as its only argument:</p>
+          <pre><code>python3 solve.py notesync.apk</code></pre>
           <p>Expected output:</p>
           <pre><code>DebugMetadata annotations:
   LY/b;  m=processSession  f=SyncManager.kt  l=[20, 24, 29, 32, 37, 40, 45, 50]
@@ -494,8 +504,8 @@ TUDCTF{...}</code></pre>
           <h2>Why the release build prints garbage</h2>
           <p>The description's instrumented copy was not unlucky. The stdlib finds the current label with <code>getDeclaredField("label")</code> on the continuation class, and in this build the field is called <code>k</code>.</p>
           <p>The lookup throws <code>NoSuchFieldException</code>, the stdlib catches it and uses -1, and <code>getStackTraceElement</code> returns an element with line -1. All sixteen trace entries are -1 — the key is the first half of SHA-256 over sixteen <code>0xff</code> bytes, <code>5ac6a5945f16500911219129984ba8b3</code>, and the decrypted bytes start with <code>9e dd 46 08</code>.</p>
-          <p>Nothing about the device changes that — the lookup fails the same way on every phone, because the field name is baked into the dex. The build's keep rules protect the annotation class with <code>-keep class kotlin.coroutines.jvm.internal.DebugMetadata { *; }</code>, but nothing keeps the <code>label</code> field the stdlib reads it with.</p>
-          <p>A debug build of the same source keeps <code>label</code>, carries the same annotation, IV and ciphertext, and prints the flag. That is the build the handler tested.</p>
+          <p>Nothing about the device changes that — the lookup fails the same way on every phone, because the field name is baked into the dex. The build's keep rules, in the challenge source, protect the annotation class with <code>-keep class kotlin.coroutines.jvm.internal.DebugMetadata { *; }</code>, but nothing keeps the <code>label</code> field the stdlib needs to index <code>l</code>.</p>
+          <p>A debug build of the same source, built for comparison, keeps <code>label</code>, carries the same annotation, IV and ciphertext, and prints the flag. That is the build the handler tested.</p>
           <p>Every other way of reading the line numbers fails too. These are the first 12 bytes of plaintext for each wrong turn, with the correct one cut to the flag prefix:</p>
           <pre><code>release runtime: sixteen -1 (0xff)                         ok=False  pt[:12]=9edd46088c89d46c49e4280f
 l as-is (8 bytes, label order)                             ok=False  pt[:12]=eb5ad828bc6211e3928620c2
@@ -504,7 +514,7 @@ l sorted by i-array {0..7} (identity) = same as naive      ok=False  pt[:12]=169
 dex .line (pc+1) at each call site instead of l            ok=False  pt[:12]=5ddfa6f88071592c219b4054
 MainActivity l={22}+{23} as a 2-byte key input             ok=False  pt[:12]=51457d592a65030a22072eff
 correct: l[LABEL_OF[p]-1]                                  ok=True  pt[:12]=5455444354467b...</code></pre>
-          <p>The dex positions are the most tempting of them, because they are line numbers attached to the right call sites. After R8 they are only program counters plus one.</p>
+          <p>The dex positions are the most tempting of them, because they sit on the right call sites.</p>
         </section>
 
       </article>

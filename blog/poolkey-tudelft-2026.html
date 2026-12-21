@@ -187,7 +187,7 @@
           <h2>Challenge setup</h2>
           <p>The handout is <code>poolkey.sys</code>, a 4,096-byte driver — there is no server. According to the challenge text, the driver reads a key from the registry when it loads, uses it to unlock a message, and prints the message to the kernel debug log if the key is right. The laptop's registry was wiped, so the key is gone.</p>
           <p>The file is a native PE32+ image (subsystem 1) with no Authenticode signature, no relocations and no exports. Its imports are nine functions from <code>ntoskrnl.exe</code>.</p>
-          <p><code>strings -a</code> already shows most of it:</p>
+          <p><code>strings -a</code> shows the format strings, the imports and the pool tag:</p>
           <pre><code>...
 HERE
 ...
@@ -206,64 +206,72 @@ ZwOpenKey
 ZwQueryValueKey
 memset
 ntoskrnl.exe</code></pre>
-          <p>Two format strings, one for each outcome, and a bare <code>TUDCTF{</code> next to them. The last cut is two short runs of ciphertext, 8 and 4 characters long — XOR with this key leaves a lot of bytes printable. The earlier cuts are the DOS stub, the section names and opcode noise.</p>
+          <p>Two format strings, one for each outcome, and a bare <code>TUDCTF{</code> next to them. The last elided block hides two short printable runs of ciphertext, 8 and 4 characters long — the key, <code>0x36</code> as it turns out, leaves many bytes printable. The earlier ones hide the DOS stub, the section names and opcode noise.</p>
           <p>The UTF-16 pass, <code>strings -a -el</code>, adds <code>\Registry\Machine\SOFTWARE\TUDCTF</code>. The value name, <code>Key</code>, is only three characters and falls below the default minimum length of four.</p>
         </section>
 
         <section id="entry">
           <h2>Step 1 — DriverEntry</h2>
-          <p>The entry point is RVA <code>0x1001</code>. <code>.pdata</code> describes two functions — a one-byte <code>ret</code> at <code>0x1000</code>, which <code>DriverEntry</code> installs as <code>DriverUnload</code>, and <code>DriverEntry</code> itself. The registry read is inlined into it. The disassembly below is <code>objdump -d -M intel --no-show-raw-insn poolkey.sys</code>.</p>
-          <p>First it allocates <code>0x100</code> bytes of <code>NonPagedPoolNx</code> with the tag <code>0x45524548</code> — in memory the bytes <code>HERE</code>, which explains both <code>HERE</code> and <code>HEREH</code> in <code>strings</code>. Then it builds two <code>UNICODE_STRING</code>s, the key path at <code>0x140002000</code> and <code>Key</code> at <code>0x140002044</code>, and opens and queries the value:</p>
-          <pre><code>   1400010c8:	mov    edx,0x20019
-   1400010cd:	call   QWORD PTR [rip+0x3fd5]        # 0x1400050a8
-   1400010d3:	mov    esi,0x0
-   1400010d8:	test   eax,eax
-   1400010da:	js     0x140001123
-   1400010dc:	lea    rdx,[rsp+0x50]
-   1400010e1:	lea    rax,[rsp+0x34]
-   1400010e6:	mov    QWORD PTR [rsp+0x28],rax
-   1400010eb:	mov    DWORD PTR [rsp+0x20],0x14
-   1400010f3:	lea    r9,[rsp+0x60]
-   1400010f8:	mov    r8d,0x2
-   1400010fe:	mov    rcx,QWORD PTR [rsp+0x38]
-   140001103:	call   QWORD PTR [rip+0x3fa7]        # 0x1400050b0
-   140001109:	test   eax,eax
-   14000110b:	js     0x140001118
-   14000110d:	cmp    DWORD PTR [rsp+0x64],0x4
-   140001112:	je     0x1400011a5</code></pre>
-          <p><code>0x20019</code> is <code>KEY_READ</code>, and <code>2</code> is <code>KeyValuePartialInformation</code> into a 20-byte buffer at <code>rsp+0x60</code>. <code>esi</code>, the key, is zeroed before the status check, so a missing key leaves it at zero.</p>
-          <p>The length check sits out of line. <code>rsp+0x64</code> is the value's type, <code>rsp+0x68</code> its data length and <code>rsp+0x6c</code> its first data byte:</p>
-          <pre><code>   1400011a5:	cmp    DWORD PTR [rsp+0x68],0x4
-   1400011aa:	jne    0x140001118
-   1400011b0:	movzx  esi,BYTE PTR [rsp+0x6c]
-   1400011b5:	jmp    0x140001118</code></pre>
-          <p>Type 4 is <code>REG_DWORD</code>, and the data length has to be 4. <code>movzx esi, BYTE PTR [rsp+0x6c]</code> then keeps only the low byte of the DWORD.</p>
-          <p>The rest is the decrypt, the check and the print:</p>
-          <pre><code>   140001123:	mov    eax,0x0
-   140001128:	lea    rcx,[rip+0xf81]        # 0x1400020b0
-   14000112f:	mov    edx,esi
-   140001131:	xor    dl,BYTE PTR [rcx+rax*1]
-   140001134:	mov    BYTE PTR [rbx+rax*1],dl
-   140001137:	add    rax,0x1
-   14000113b:	cmp    rax,0x19
-   14000113f:	jne    0x14000112f
-   140001141:	mov    r8d,0x7
-   140001147:	lea    rdx,[rip+0xefe]        # 0x14000204c
-   14000114e:	mov    rcx,rbx
-   140001151:	call   QWORD PTR [rip+0x3f39]        # 0x140005090
-   140001157:	cmp    rax,0x7
-   14000115b:	je     0x1400011ba
-   14000115d:	lea    r8,[rip+0xf1c]        # 0x140002080
-   140001164:	mov    edx,0x0
-   140001169:	mov    ecx,0x4d
-   14000116e:	call   QWORD PTR [rip+0x3f04]        # 0x140005078</code></pre>
-          <p>25 bytes at <code>0x1400020b0</code> are XORed with the key into the pool buffer. <code>RtlCompareMemory</code> then compares the first seven with the literal at <code>0x14000204c</code> — the <code>TUDCTF{</code> from <code>strings</code>.</p>
-          <p>A full match jumps to <code>0x1400011ba</code>, which calls <code>DbgPrintEx(77, 0, "PoolKey: key accepted, orders: %s\n", buf)</code>. Anything else prints the "wrong key" line. Both paths zero the buffer and free it before <code>DriverEntry</code> returns.</p>
+          <p>Load the driver in IDA. The entry point is RVA <code>0x1001</code>, and <code>.pdata</code> describes two functions — a one-byte <code>ret</code> at <code>0x1000</code>, which <code>DriverEntry</code> installs as <code>DriverUnload</code>, and <code>DriverEntry</code> itself. The registry read is inlined, so everything the driver does is in that one function.</p>
+          <p>The Hex-Rays output of IDA 9.5 needs a few touch-ups to read well. The stack buffer handed to <code>ZwQueryValueKey</code> is retyped as <code>KEY_VALUE_PARTIAL_INFORMATION</code> and renamed <code>info</code>, and two other variables are renamed to <code>buf</code> and <code>key</code>:</p>
+          <pre><code>NTSTATUS __stdcall DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+{
+  char *PoolWithTag; // rax
+  char *buf; // rbx
+  UCHAR key; // si
+  __int64 i; // rax
+  ULONG ResultLength; // [rsp+34h] [rbp-94h] BYREF
+  void *KeyHandle; // [rsp+38h] [rbp-90h] BYREF
+  struct _UNICODE_STRING DestinationString; // [rsp+40h] [rbp-88h] BYREF
+  struct _UNICODE_STRING ValueName; // [rsp+50h] [rbp-78h] BYREF
+  KEY_VALUE_PARTIAL_INFORMATION info; // [rsp+60h] [rbp-68h] BYREF
+  struct _OBJECT_ATTRIBUTES ObjectAttributes; // [rsp+80h] [rbp-48h] BYREF
+
+  DriverObject-&gt;DriverUnload = (PDRIVER_UNLOAD)nullsub_1;
+  PoolWithTag = (char *)ExAllocatePoolWithTag((POOL_TYPE)512, 0x100u, 0x45524548u);
+  buf = PoolWithTag;
+  if ( PoolWithTag == nullptr )
+    return -1073741670;
+  memset(PoolWithTag, 0, 0x100u);
+  ResultLength = 0;
+  RtlInitUnicodeString(&amp;DestinationString, L"\\Registry\\Machine\\SOFTWARE\\TUDCTF");
+  RtlInitUnicodeString(&amp;ValueName, L"Key");
+  ObjectAttributes.Length = 48;
+  ObjectAttributes.RootDirectory = nullptr;
+  ObjectAttributes.Attributes = 576;
+  ObjectAttributes.ObjectName = &amp;DestinationString;
+  ObjectAttributes.SecurityDescriptor = nullptr;
+  ObjectAttributes.SecurityQualityOfService = nullptr;
+  key = 0;
+  if ( ZwOpenKey(&amp;KeyHandle, 0x20019u, &amp;ObjectAttributes) &gt;= 0 )
+  {
+    if ( ZwQueryValueKey(KeyHandle, &amp;ValueName, KeyValuePartialInformation, &amp;info, 0x14u, &amp;ResultLength) &gt;= 0
+      &amp;&amp; info.Type == 4
+      &amp;&amp; info.DataLength == 4 )
+    {
+      key = info.Data[0];
+    }
+    ZwClose(KeyHandle);
+  }
+  for ( i = 0; i != 25; ++i )
+    buf[i] = byte_1400020B0[i] ^ key;
+  if ( RtlCompareMemory(buf, "TUDCTF{", 7u) == 7 )
+    DbgPrintEx(0x4Du, 0, "PoolKey: key accepted, orders: %s\n", buf);
+  else
+    DbgPrintEx(0x4Du, 0, "PoolKey: wrong key, the orders stay sealed\n");
+  memset(buf, 0, 0x100u);
+  ExFreePoolWithTag(buf, 0x45524548u);
+  return 0;
+}</code></pre>
+          <p>The allocation is <code>0x100</code> bytes of pool type 512, <code>NonPagedPoolNx</code>, with the tag <code>0x45524548</code> — in memory the bytes <code>HERE</code>, which explains both <code>HERE</code> and <code>HEREH</code> in <code>strings</code>.</p>
+          <p><code>0x20019</code> is <code>KEY_READ</code>, and the query asks for <code>KeyValuePartialInformation</code> into a 20-byte buffer. <code>key</code> is zeroed before <code>ZwOpenKey</code>, so a missing key or a missing value leaves it at zero.</p>
+          <p>Type 4 is <code>REG_DWORD</code>, and the data length has to be 4. <code>key = info.Data[0]</code> then keeps only the low byte of the DWORD.</p>
+          <p>The loop XORs the 25 bytes at <code>byte_1400020B0</code> with the key into the pool buffer, and <code>RtlCompareMemory</code> compares the first seven with <code>TUDCTF{</code> — the literal from <code>strings</code>. A full match prints the buffer through <code>DbgPrintEx(77, 0, ...)</code>, and anything else prints the "wrong key" line. Both paths zero the buffer and free it before <code>DriverEntry</code> returns.</p>
         </section>
 
         <section id="key">
           <h2>Step 2 — the key from the prefix</h2>
-          <p>The ciphertext sits at file offset <code>0x8b0</code>, <code>.rdata</code> plus <code>0xb0</code>, right after the strings. Below, every byte past the first seven is masked:</p>
+          <p><code>byte_1400020B0</code> is file offset <code>0x8b0</code>, <code>.rdata</code> plus <code>0xb0</code>, right after the strings. Below is <code>xxd -s 0x840 -l 0x90 poolkey.sys</code>, with the 18 ciphertext bytes after the first seven, <code>0x8b7</code> to <code>0x8c8</code>, masked:</p>
           <pre><code>00000840: 4600 0000 4b00 6500 7900 0000 5455 4443  F...K.e.y...TUDC
 00000850: 5446 7b00 0000 0000 506f 6f6c 4b65 793a  TF{.....PoolKey:
 00000860: 206b 6579 2061 6363 6570 7465 642c 206f   key accepted, o
@@ -273,7 +281,7 @@ ntoskrnl.exe</code></pre>
 000008a0: 7461 7920 7365 616c 6564 0a00 0000 0000  tay sealed......
 000008b0: 6263 7275 6270 4d.. .... .... .... ....  bcrubpM.........
 000008c0: .... .... .... .... ..00 0000 0000 0000  ................</code></pre>
-          <p>The key is one byte, so there are 256 candidates — and the driver hands over the plaintext of the first seven bytes itself. XOR <code>62 63 72 75 62 70 4d</code> with <code>TUDCTF{</code> and every position gives <code>0x36</code>. The last byte XORed with <code>}</code> gives <code>0x36</code> too.</p>
+          <p>The key is one byte, so there are 256 candidates — and the driver hands over the plaintext of the first seven bytes itself. XOR <code>62 63 72 75 62 70 4d</code> with <code>TUDCTF{</code> and every position gives <code>0x36</code>. The last ciphertext byte, at <code>0x8c8</code> and masked above, is <code>0x4b</code>, and <code>0x4b</code> XOR <code>}</code> is <code>0x36</code> too.</p>
           <p>In registry terms, the driver wanted a <code>REG_DWORD</code> named <code>Key</code> under <code>HKLM\SOFTWARE\TUDCTF</code> whose low byte is <code>0x36</code>. XORing the 25 bytes with it gives the 25-character flag.</p>
         </section>
 
@@ -289,10 +297,12 @@ for k in range(1, 256):
     i = x.find(b"TUDCTF{")
     if i &gt;= 0:
         print(hex(k), x[i:x.index(b"}", i) + 1].decode())</code></pre>
+          <p>Run it on the driver:</p>
+          <pre><code>python3 solve.py poolkey.sys</code></pre>
           <p>Expected output:</p>
           <pre><code>0x36 TUDCTF{...}</code></pre>
           <div class="note">
-            The loop starts at 1 for a reason — with key 0 the file is unchanged, <code>find</code> hits the plaintext <code>TUDCTF{</code> literal at <code>0x84c</code>, and the only <code>}</code> byte in the file sits earlier, at <code>0x51f</code>. <code>index</code> then raises <code>ValueError: subsection not found</code>. Over all 256 keys, only 0 and <code>0x36</code> produce <code>TUDCTF{</code> anywhere.
+            The loop starts at 1 because with key 0 the file is unchanged: <code>find</code> hits the plaintext <code>TUDCTF{</code> literal at <code>0x84c</code>, and the only <code>}</code> byte in the file sits earlier, at <code>0x51f</code>. <code>index</code> then raises <code>ValueError: subsection not found</code>. Over all 256 keys, only 0 and <code>0x36</code> produce <code>TUDCTF{</code> anywhere.
           </div>
         </section>
 
@@ -305,11 +315,11 @@ REG_DWORD 0x136         PoolKey: key accepted, orders: TUDCTF{...}
 REG_DWORD 0x41          PoolKey: wrong key, the orders stay sealed
 REG_DWORD 0             PoolKey: wrong key, the orders stay sealed
 REG_SZ "6"              PoolKey: wrong key, the orders stay sealed</code></pre>
-          <p><code>0x136</code> works because only the low byte is read. <code>REG_SZ "6"</code> fails even though its data, <code>36 00 00 00</code>, is the same four bytes as <code>REG_DWORD 0x36</code> — the type check rejects it first.</p>
+          <p><code>0x136</code> works because only the low byte is read. <code>REG_SZ "6"</code> fails even though its data, <code>36 00 00 00</code>, is the same four bytes as <code>REG_DWORD 0x36</code> — the type check rejects it.</p>
           <div class="note">
-            Speakeasy has three quirks here. Registry values supplied through its config file crash its <code>ZwQueryValueKey</code> handler, so the value was injected from the harness. A missing key crashes its <code>ZwOpenKey</code> instead of returning a failure status, so for that row the handler was patched to return one. And its <code>RtlCompareMemory</code> returns the wrong count on a mismatch, which does not change the branch here.
+            Speakeasy has three quirks here. Registry values supplied through its config file crash its <code>ZwQueryValueKey</code> handler, and so does a <code>REG_DWORD</code> added through its own registry API, so the value was injected from the harness as raw bytes. A missing key crashes its <code>ZwOpenKey</code> instead of returning a failure status, so for that row its key lookup was patched to return handle 0, and the handler then returns <code>STATUS_INVALID_HANDLE</code>. And its <code>RtlCompareMemory</code> returns the wrong count on a mismatch, which does not change the branch here.
           </div>
-          <p>A pool scan after load finds no plaintext either. Both print paths zero the buffer and free it before <code>DriverEntry</code> returns — a search for the <code>HERE</code> tag, which the driver's name invites, comes back empty.</p>
+          <p>A pool scan after load finds no plaintext either. Both print paths zero all <code>0x100</code> bytes before <code>ExFreePoolWithTag</code>, so a block still tagged <code>HERE</code> — the search the driver's name invites — holds no message, only whatever the allocator writes into it after the free.</p>
         </section>
 
       </article>

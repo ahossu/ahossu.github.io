@@ -152,11 +152,11 @@
         <header class="post-header">
           <h1>COLDVAULT (TU Delft CTF 2026) — Zeroing Both CHAP Digests</h1>
           <p class="post-subtitle">
-            A Linux 6.6.142 iSCSI target behind one-way CHAP, with the archive on LUN 0. The kernel
+            A Linux 6.6.142 iSCSI target behind one-way CHAP, with the flag in an archive manifest on LUN 0. The kernel
             carries an unbounded base64 decode of <code>CHAP_R</code>, and a challenge patch allocates
             the client and server digests in one object, decodes the response after the server digest
             is computed and drops the length check. 127 base64 characters then overwrite both digests
-            with zeroes, and <code>memcmp</code> accepts a password nobody sent.
+            with zeros, and <code>memcmp</code> accepts a password nobody sent.
           </p>
           <p class="post-meta">
             <span>pwn • Linux Kernel</span>
@@ -187,8 +187,8 @@
 
         <section id="setup">
           <h2>Challenge setup</h2>
-          <p>Each team gets its own instance — an iSCSI target behind CHAP, on the host and port from the connection info, forwarded to the target's port 3260. The flag is the archive manifest on LUN 0.</p>
-          <p>The challenge text gives the initiator name and the username but not the password, and says the box never received the patch for a CHAP bug reported a few months earlier. The description links the writeup of that bug (<a href="iscsi-chap-base64-overflow">separate post</a>).</p>
+          <p>Each team gets its own instance — an iSCSI target behind CHAP, on the host and port from the connection info, forwarded to the target's port 3260. The flag is in the archive manifest on LUN 0.</p>
+          <p>The challenge text says the recovered setup includes the initiator name and the username but not the password, and that the box never received the patch for a CHAP bug reported a few months earlier. The description links <a href="iscsi-chap-base64-overflow">the writeup of that bug</a>, a separate post on this blog.</p>
           <p>The handout is the whole box:</p>
           <pre><code>bzImage                  13,194,240 B   Linux 6.6.142, x86-64
 Dockerfile                      239 B
@@ -200,9 +200,9 @@ build/build.sh                  780 B
 build/coldvault.patch         2,200 B
 build/kernel.fragment           899 B
 fs/                         2.1 MB   initramfs root</code></pre>
-          <p><code>run.sh</code> is the container's entry point, and it does four things: it picks a random 32-hex CHAP password on every start, writes the flag to sector 0 of a 32 MiB image, packs <code>fs/</code> into an initramfs, and runs QEMU in a loop.</p>
+          <p><code>run.sh</code> is the container's entry point, and it does four things: it picks a random 32-hex-digit CHAP password on every start (unless <code>CHAP_PASS</code> is set) and writes it into <code>fs/etc/lio.sh</code>, writes the flag to sector 0 of a 32 MiB image, packs <code>fs/</code> into an initramfs, and runs QEMU in a loop.</p>
           <p>The guest gets <code>-cpu qemu64,+smep,+smap</code> and <code>kaslr pti=on oops=panic panic=-1</code>, under TCG — there is no KVM.</p>
-          <p>Inside the guest no shell or userland service is reachable from the network. <code>/etc/lio.sh</code> configures the in-kernel LIO target through configfs and prints <code>[LIO] READY</code> a few seconds after the container starts — under TCG, how many depends on the host.</p>
+          <p>Inside the guest no shell or userland service is reachable from the network. <code>/etc/lio.sh</code> configures the in-kernel LIO target through configfs and prints <code>[LIO] READY</code> a few seconds after the container starts — how long that takes under TCG depends on the host.</p>
         </section>
 
         <section id="target">
@@ -213,15 +213,15 @@ fs/                         2.1 MB   initramfs root</code></pre>
           <pre><code>target: iqn.2026-10.org.coldvault:storage01
 failed: CHAP response: status class 0x02 detail 0x01</code></pre>
           <p>Given the real password, read out of the running container, the same script logs in and prints the flag.</p>
-          <p>The archive manifest is the raw first sector of LUN 0 — the flag, a newline, and zeroes up to 512 bytes. There is no filesystem on the LUN.</p>
+          <p>The archive manifest is the raw first sector of LUN 0 — the flag, a newline, and zeros up to 512 bytes. There is no filesystem on the LUN.</p>
         </section>
 
         <section id="patch">
           <h2>Step 2 — what the patch changes</h2>
-          <p>The bug lives in <code>chap_server_compute_hash()</code>, in <code>drivers/target/iscsi/iscsi_target_auth.c</code>. <code>CHAP_R</code> arrives with a <code>0x</code> prefix for hex or <code>0b</code> for base64, and the base64 branch hands it to <code>chap_base64_decode()</code>, which writes output bytes with no bound on the destination.</p>
-          <p><code>extract_param()</code> accepts up to 127 characters after the prefix. At 127 characters that is 762 bits, or 95 output bytes — and the destination is sized for an MD5 digest, 16 bytes.</p>
-          <p>Vanilla 6.6.142 has that bug and no fix — the upstream patch, which strips <code>=</code> and rejects anything longer than the digest needs, landed later. On its own it is a heap overflow and not a way in, because three things stand in the way.</p>
-          <p>The response is decoded into its own <code>kzalloc(digest_size)</code>, before the server digest exists, and then rejected:</p>
+          <p>The bug lives in <code>chap_server_compute_hash()</code>, in <code>drivers/target/iscsi/iscsi_target_auth.c</code>. <code>CHAP_R</code> arrives with a <code>0x</code> prefix for hex or <code>0b</code> for base64, and the base64 branch hands it to <code>chap_base64_decode()</code>, which writes output bytes with no bound on the destination (CVE-2026-63886).</p>
+          <p><code>extract_param()</code> accepts up to 127 characters after the prefix. At 127 characters that is 762 bits, or 95 output bytes — and the destination holds one digest, 16 bytes for MD5.</p>
+          <p>Vanilla 6.6.142 has that bug and no fix. The upstream patch, which ignores trailing <code>=</code> when it measures the response and rejects anything longer than the digest needs, was merged for 7.1-rc6 and reached the 6.6 branch in 6.6.143. Unpatched, the bug is a heap overflow and not a way in, because three things stand in the way.</p>
+          <p>The response gets its own <code>kzalloc(digest_size)</code>, it is decoded before the server digest is computed, and a decode of the wrong length is rejected:</p>
           <pre><code>-       case BASE64:
 -               if (chap_base64_decode(client_digest, chap_r, strlen(chap_r)) !=
 -                   chap-&gt;digest_size) {
@@ -233,7 +233,7 @@ failed: CHAP response: status class 0x02 detail 0x01</code></pre>
 -               pr_err("Could not find CHAP_R\n");
 -               goto out;
 -       }</code></pre>
-          <p>Any long response returns early from the length check, and the server digest is computed afterwards into a separate allocation. The overflow corrupts whatever follows the client digest, and the login still fails.</p>
+          <p>A long response fails that check, and the function returns before the server digest is even computed. A response of the right length is compared with a server digest computed afterwards, in a separate allocation. The overflow corrupts whatever follows the client digest, and the login still fails.</p>
           <p><code>build/coldvault.patch</code> removes all three obstacles. Both digests now come from one allocation, eight digests long, with the server digest right behind the client digest:</p>
           <pre><code>-       client_digest = kzalloc(chap-&gt;digest_size, GFP_KERNEL);
 +       client_digest = kzalloc(chap-&gt;digest_size * 8, GFP_KERNEL);
@@ -274,7 +274,7 @@ failed: CHAP response: status class 0x02 detail 0x01</code></pre>
 +       }
 +
         if (memcmp(server_digest, client_digest, chap-&gt;digest_size) != 0) {</code></pre>
-          <p>The hex branch keeps its strict length, so it never reaches the overflow. The shipped <code>bzImage</code> carries the patched code — it has the new <code>Unable to allocate the digest buffers</code> string, and none of the three strings the patch removes.</p>
+          <p>The hex branch keeps its strict length check, so it never reaches the overflow. The shipped <code>bzImage</code> carries the patched code — it has the new <code>Unable to allocate the digest buffers</code> string, and none of the three strings the patch removes.</p>
         </section>
 
         <section id="bypass">
@@ -285,10 +285,10 @@ failed: CHAP response: status class 0x02 detail 0x01</code></pre>
 +0x20  unused          96 bytes</code></pre>
           <p><code>crypto_shash_finup()</code> writes the real server digest at <code>+0x10</code> first, and the decode runs afterwards from <code>+0x00</code> — so a response longer than 16 bytes writes over the server digest it is about to be compared with.</p>
           <p>Base64 <code>A</code> is six zero bits. <code>CHAP_R=0b</code> followed by 127 <code>A</code> decodes to 95 zero bytes, which cover both digests and part of the unused tail. The comparison then runs on 16 zero bytes against 16 zero bytes:</p>
-          <pre><code>if (memcmp(server_digest, client_digest, chap->digest_size) != 0) {</code></pre>
-          <p><code>memcmp</code> returns 0, and with no mutual CHAP the login is authenticated. The password never enters into it.</p>
-          <p>Inside the CHAP exchange, the only check before the overflow is the user name — <code>CHAP_N</code> has to be <code>courier</code>, which <code>lio.sh</code> and <code>client.py</code> both give away. The initiator name already had to match the ACL in the first PDU. The challenge sent by the target, <code>CHAP_C</code>, and its identifier, <code>CHAP_I</code>, can be ignored.</p>
-          <p>The write never leaves the object. 95 bytes fit inside 128, the stack copy of <code>CHAP_R</code> is bounded by <code>extract_param()</code>, and nothing else is corrupted. KASLR, SMEP, SMAP and PTI are all on and none of them matter, because the exploit is data only.</p>
+          <pre><code>if (memcmp(server_digest, client_digest, chap-&gt;digest_size) != 0) {</code></pre>
+          <p><code>memcmp</code> returns 0, and with no mutual CHAP the login is authenticated without the password ever being checked.</p>
+          <p>Inside the CHAP exchange, the only check before the overflow is the username — <code>CHAP_N</code> has to be <code>courier</code>, which <code>lio.sh</code> and <code>client.py</code> both give away. The initiator name already had to match the ACL in the first PDU. The challenge sent by the target, <code>CHAP_C</code>, and its identifier, <code>CHAP_I</code>, can be ignored.</p>
+          <p>The write never leaves the object. The 95 bytes fit inside 128, the stack copy of <code>CHAP_R</code> is bounded by <code>extract_param()</code>, and nothing else is corrupted. KASLR, SMEP, SMAP and PTI are all on and none of them matter, because the exploit is data only.</p>
         </section>
 
         <section id="login">
@@ -309,9 +309,9 @@ C  Text    SendTargets=All
 5  Login   the 10 keys echoed back                                 T=1 CSG1-&gt;NSG3
 6  SCSI    READ(10) LBA 0, 1 block, LUN 0              -&gt; Data-In, 512 bytes</code></pre>
           <p>PDU 3 gets status <code>0x00/0x00</code> and an empty data segment — the CHAP bypass.</p>
-          <p>PDU 4 is where scripts usually stall. The target's reply has 10 keys — eight answer the initiator's offers, one is its own <code>MaxRecvDataSegmentLength</code>, and <code>MaxOutstandingR2T=1</code> is a new proposal — and the target stays in the same stage. Only a second PDU that answers the proposal moves the session to full feature phase.</p>
+          <p>PDU 4 is where a hand-written initiator stalls. The target's reply has ten keys — eight answer the initiator's offers, one is its own <code>MaxRecvDataSegmentLength</code>, and <code>MaxOutstandingR2T=1</code> is a new proposal — and the target stays in the same stage. Only a second PDU that answers the proposal moves the session to full feature phase.</p>
           <div class="note">
-            An empty second operational PDU leaves the target at <code>T=0</code>, and the <code>READ(10)</code> that follows dies with <code>Received unknown opcode 0x01</code>. The guest console prints <code>No response for proposed key</code> twice in that case, and once on every login that works. Echoing all ten keys, as the solve does, is noisy but harmless — nine come back as <code>NotUnderstood</code>, each with a <code>received twice, protocol error</code> line, and <code>MaxOutstandingR2T</code> is accepted. Sending <code>MaxOutstandingR2T=1</code> alone reaches full feature phase with no errors at all.
+            An empty second operational PDU leaves the target at <code>T=0</code>, and the <code>READ(10)</code> that follows dies with <code>Received unknown opcode 0x01</code>. The guest console prints <code>No response for proposed key</code> twice in that case. A working login prints it once. Echoing all ten keys, as the solve does, is noisy but harmless — nine come back as <code>NotUnderstood</code>, each with a <code>received twice, protocol error</code> line, and <code>MaxOutstandingR2T</code> is accepted. Sending <code>MaxOutstandingR2T=1</code> alone reaches full feature phase with nothing on the console beyond that one <code>No response for proposed key</code> line.
           </div>
         </section>
 
@@ -319,7 +319,7 @@ C  Text    SendTargets=All
           <h2>Step 5 — solve.py</h2>
           <p>The solve uses the standard library only — a discovery session first, the known target name as a fallback if discovery fails, then the login with the zeroing payload and a read of sector 0.</p>
           <p>Up to 20 attempts with an 8-second socket timeout absorb a guest that is still booting.</p>
-          <p><code>make_overflow_b64</code> builds the payload from a 16-byte pattern — 95 bytes of it, base64-encoded, padding stripped. Base64 of 95 bytes is 128 characters ending in one <code>=</code>, and <code>extract_param()</code> refuses 128, so the padding has to go.</p>
+          <p><code>make_overflow_b64</code> repeats a 16-byte pattern to fill 95 bytes, encodes that and strips the <code>=</code> padding. Base64 of 95 bytes is 128 characters ending in one <code>=</code>, and <code>extract_param()</code> refuses 128, so the padding has to go.</p>
           <pre><code>#!/usr/bin/env python3
 import socket
 import struct
@@ -572,12 +572,12 @@ if __name__ == '__main__':
 [+] SendTargets: iqn.2026-10.org.coldvault:storage01
 [+] CHAP bypass succeeded (attempt 1)
 [+] FLAG: TUDCTF{...}</code></pre>
-          <p>Against a guest that has finished booting, the whole run takes well under a second, and five more runs succeeded on the first attempt each. The guest console shows no oops after about 40 logins of every kind.</p>
+          <p>Against a guest that has finished booting, the whole run took well under a second, and five more runs succeeded on the first attempt each. The guest console shows no oops after about 40 logins of every kind.</p>
         </section>
 
         <section id="limits">
           <h2>What the payload can and cannot be</h2>
-          <p>Every row below is a <code>CHAP_R</code> sent to a live instance:</p>
+          <p>Every row below is a login attempt against a live instance:</p>
           <pre><code>CHAP_A=5  MD5       0b + A x 22         16 bytes, honest length    refused 0x02/0x01
 CHAP_A=5  MD5       0b + A x 42         31 bytes                   refused 0x02/0x01
 CHAP_A=5  MD5       0b + A x 43         32 bytes                   accepted
@@ -590,8 +590,8 @@ CHAP_A=7  SHA-256   0b + A x 86         64 bytes                   accepted
 CHAP_A=7  SHA-256   0b + A x 85         63 bytes                   refused 0x02/0x01
 CHAP_A=8  SHA3-256  0b + A x 127        95 bytes                   accepted
 CHAP_A=6  SHA-1     -                   not built into the kernel  refused at CHAP_A</code></pre>
-          <p>The condition is not "all zeroes": the first digest-size bytes of the decoded output have to equal the next digest-size bytes. Any 16-byte pattern written twice passes for MD5.</p>
-          <p>The minimum for a bypass that works every time is 43 characters, which decode to 32 bytes. If you count characters instead of bits, 43 looks arbitrary, but it is 32 bytes times 8 bits over 6, rounded up. 42 characters decode to 31 bytes and leave the last byte of the real server digest in place, so they only get in when that byte happens to be zero, about one login in 256.</p>
+          <p>The condition is not "all zeros": the first digest-size bytes of the decoded output have to equal the next digest-size bytes. Any 16-byte pattern written twice passes for MD5.</p>
+          <p>The minimum for a bypass that works every time is 43 characters, which decode to 32 bytes. If you count characters instead of bits, 43 looks arbitrary, but it is 32 bytes times 8 bits over 6, rounded up. At 42 characters the decoder produces 31 bytes and leaves the last byte of the real server digest in place, so the login only goes through when that byte happens to equal the client digest's last byte — zero for a run of <code>A</code> — about one time in 256.</p>
           <p>SHA-256 and SHA3-256 work the same way with a 256-byte object and the server digest at <code>+0x20</code>, at 86 characters or more. SHA-1 fails earlier, because <code>CRYPTO_SHA1</code> is not built into this kernel and the target refuses <code>CHAP_A=6</code> outright.</p>
           <p>A failed comparison prints nothing useful on the guest console. The <code>Digests do not match</code> message is a <code>pr_debug</code>, and this kernel has <code>DYNAMIC_DEBUG</code> off, so a wrong payload of a valid length shows up only as <code>Security negotiation failed.</code>, followed by <code>iSCSI Login negotiation failed.</code></p>
         </section>

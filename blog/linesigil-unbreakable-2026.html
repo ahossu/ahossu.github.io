@@ -153,9 +153,10 @@
           <h1>LINESIGIL (UNBR Brancusi 2026) — Round Keys in the DEX Line Number Table</h1>
           <p class="post-subtitle">
             An unlock screen with one text field. The code it accepts is the SHA-256 of a 16-byte block the
-            app decrypts out of its own APK. The round keys come from two places the default jadx view leaves
-            out — the line numbers of ten identical method calls, and the APK Signing Block, where a custom
-            pair in the same block as the v2 signature holds a salt and the encrypted block.
+            app decrypts out of its own APK. The decryption needs two things jadx's decompiled code does not
+            show — the line numbers of ten identical method calls, which feed the round keys, and the APK
+            Signing Block, whose v2 digest seeds the keystream and whose custom pair holds a salt and the
+            encrypted target.
           </p>
           <p class="post-meta">
             <span>rev • Android</span>
@@ -187,9 +188,9 @@
         <section id="setup">
           <h2>Challenge setup</h2>
           <p>The handout is one file, <code>quietvault.apk</code>, 16,929 bytes. Package <code>com.quietvault</code>, minSdk 26, targetSdk 34, signed with an Android Debug certificate.</p>
-          <p>The only screen holds a title, a text field hinted <code>Enter 32-char hex unlock code</code>, a Verify button and a result line that reads <code>ACCESS GRANTED</code> or <code>ACCESS DENIED</code> (or <code>ERROR</code>, if the app cannot read its own APK). The flag is the accepted code wrapped as <code>CTF{...}</code>.</p>
-          <p>The DEX holds ten classes. Most of them are <code>MainActivity</code>, its three anonymous inner classes and the generated <code>R</code> classes. The three that do the work are <code>Verifier</code>, <code>RoundTable</code> and <code>Probe</code>.</p>
-          <p>D8 compiled it in debug mode (the marker reads <code>"compilation-mode":"debug"</code>), and the DEX keeps line numbers, though no parameter or local names.</p>
+          <p>The only screen holds a title, a text field with the hint <code>Enter 32-char hex unlock code</code>, a Verify button and a result line that reads <code>ACCESS GRANTED</code> or <code>ACCESS DENIED</code> (or <code>ERROR</code>, if the app cannot read its own APK). The flag is the accepted code wrapped as <code>CTF{...}</code>.</p>
+          <p>The DEX holds ten classes. Seven are <code>MainActivity</code>, its three nested anonymous classes and the generated <code>R</code> classes, and the three that do the work are <code>Verifier</code>, <code>RoundTable</code> and <code>Probe</code>.</p>
+          <p>D8 compiled it in debug mode (the marker reads <code>"compilation-mode":"debug"</code>), and the DEX keeps line numbers, but no parameter or local names.</p>
         </section>
 
         <section id="verify">
@@ -220,8 +221,7 @@
           <p><code>hexToBytes</code> returns <code>null</code> on an odd length or a character that is not hex, and the result has to be 32 bytes, so the code is 64 hex characters.</p>
           <p><code>extractV2Digest</code> and <code>extractPairValue</code> both read the APK Signing Block — jadx shows <code>ID_SIGIL</code> as <code>1280525387</code>, which is <code>0x4C53444B</code>.</p>
           <p>The pair value is 32 bytes. The first 16 go into <code>deriveKeystream</code> together with the v2 digest. The last 16 go through ten inverse rounds, from 9 down to 0, each keyed with <code>RoundTable.key(i) ^ keystream[i]</code>.</p>
-          <p>The decrypted block is hashed, and the hash is compared with the input. The input never goes through the cipher at all.</p>
-          <p>The code is the SHA-256 of a 16-byte preimage that only exists once the decryption has run. There is nothing to invert — the job is to run the same decryption outside the app.</p>
+          <p>The decrypted block is hashed and compared with the input, which never goes through the cipher. There is nothing to invert — the code is the SHA-256 of a block that exists only after decryption, so the job is to run that decryption outside the app.</p>
           <p>That takes three things: the cipher and its tables, the ten values <code>RoundTable.key</code> returns, and the two inputs from the signing block.</p>
         </section>
 
@@ -246,8 +246,8 @@ private static byte[] expandKey(int i) {
     }
     return bArr2;
 }</code></pre>
-          <p>Each byte of the key word is XORed with a fixed constant per position — <code>(i * 158 + i / 4) &amp; 255</code>, where 158 is <code>0x9E</code>.</p>
-          <p>The forward <code>subBytes</code>, <code>permute</code> and <code>mixColumns</code> are in the DEX too, and nothing calls them. The target was encrypted at build time — the app only ever decrypts.</p>
+          <p>Each byte of the key word is XORed with a fixed constant per position — <code>(i2 * 158 + i2 / 4) &amp; 255</code>, where <code>i2</code> is the byte position and 158 is <code>0x9E</code>.</p>
+          <p>The forward <code>subBytes</code>, <code>permute</code> and <code>mixColumns</code> are in the DEX too, and nothing calls them. The 16-byte ciphertext, the target, was encrypted at build time, so the app only ever decrypts.</p>
           <p>The tables can be copied out of jadx, with two catches. <code>SBOX</code> and <code>INV_SBOX</code> are <code>byte[]</code>, so jadx prints every value above 127 as a negative number — 146 shows up as <code>-110</code>.</p>
           <p>And jadx replaces literals that match a constant field of the class with that field's name, which gives:</p>
           <pre><code>private static final int[] PERM = {14, 6, 5, 11, 9, 1, ROUNDS, 13, 3, 2, 12, 8, 0, 7, 15, 4};
@@ -289,8 +289,8 @@ private static final int[] INV_PERM = {12, 5, 9, 8, 15, 2, 1, 13, 11, 4, 6, 3, R
     return new Throwable().getStackTrace()[1].getLineNumber();
 }</code></pre>
           <p>Frame 0 is <code>here</code> itself and frame 1 is its caller, so each case returns the source line of its own call.</p>
-          <p>In a DEX that number lives in the method's <code>debug_info_item</code> — the position table that maps code offsets to lines. Stack traces on Android are built from it, and every tool that disassembles the DEX reads it too.</p>
-          <p>jadx prints it as comments with <code>--add-debug-lines</code>:</p>
+          <p>In a DEX that number lives in the method's <code>debug_info_item</code> — the position table that maps code offsets to lines. Stack traces on Android are built from it, and baksmali, apktool and jadx all read it by default.</p>
+          <p>jadx prints it as comments with <code>--add-debug-lines</code> (jadx-gui can also show these numbers in its line-number gutter):</p>
           <pre><code>/* 5 */         static int key(int i) {
                     switch (i) {
                         case 0:
@@ -387,9 +387,9 @@ private static final int[] INV_PERM = {12, 5, 9, 8, 15, 2, 1, 13, 11, 4, 6, 3, R
         <section id="block">
           <h2>Step 4 — the APK Signing Block</h2>
           <p>The v2 and v3 signature schemes keep their signatures in an APK Signing Block, between the last ZIP entry and the central directory. Finding it starts from the end of the file.</p>
-          <p>The EOCD gives the central directory offset. The 16 bytes right before the central directory are the magic <code>APK Sig Block 42</code>, and the 8 bytes before the magic are the block size. Inside is a list of ID-value pairs — each with a 64-bit length in front.</p>
-          <p>In <code>quietvault.apk</code> the block runs from 12,288 to 16,428 and holds four pairs — v2 (<code>0x7109871A</code>), v3 (<code>0xF05368C0</code>), verity padding (<code>0x42726577</code>), and a 32-byte pair with the ID <code>0x4C53444B</code>.</p>
-          <p>The last one sits right before the block's footer, <code>hexdump -C -s 16336 -n 112 quietvault.apk</code>:</p>
+          <p>The end of central directory record (EOCD) gives the central directory offset. The 16 bytes right before the central directory are the magic <code>APK Sig Block 42</code>, and the 8 bytes before the magic are the block size. Inside is a list of ID-value pairs — each with a 64-bit length in front.</p>
+          <p>In <code>quietvault.apk</code> the block runs from 12,288 to 16,428 (<code>0x3000</code> to <code>0x402c</code>) and holds four pairs — v2 (<code>0x7109871A</code>), v3 (<code>0xF05368C0</code>), verity padding (<code>0x42726577</code>), and a pair with the ID <code>0x4C53444B</code> and a 32-byte value.</p>
+          <p>The last one sits right before the block's footer. <code>hexdump -C -s 16336 -n 112 quietvault.apk</code> shows it:</p>
           <pre><code>00003fd0  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
 00003fe0  00 00 00 00 00 00 00 00  24 00 00 00 00 00 00 00  |........$.......|
 00003ff0  4b 44 53 4c 6a 04 c8 15  05 68 05 58 7c 7e a0 5a  |KDSLj....h.X|~.Z|
@@ -399,11 +399,11 @@ private static final int[] INV_PERM = {12, 5, 9, 8, 15, 2, 1, 13, 11, 4, 6, 3, R
 00004030  00 00 00 00 00 00 08 00  00 00 21 00 82 24 02 73  |..........!..$.s|
 00004040</code></pre>
           <p>At <code>0x3fe8</code> the pair length, <code>0x24</code>, covers the 4-byte ID and 32 bytes of value. IDs are stored little-endian, so <code>0x4C53444B</code> reads <code>KDSL</code> on disk.</p>
-          <p>After the value come the block size again, <code>0x1024</code>, the magic and <code>PK 01 02</code> — the start of the central directory. Salt and target are the 32 bytes after <code>KDSL</code>, 16 each. <code>strings -a -t d quietvault.apk | grep -E "KDSL|APK Sig Block"</code> picks up the ID, joined to the first salt byte, <code>j</code> for <code>0x6a</code>:</p>
+          <p>After the value come the block size again (<code>0x1024</code>), the magic, and <code>PK 01 02</code> — the start of the central directory. Salt and target are the 32 bytes after <code>KDSL</code>, 16 each. <code>strings -a -t d quietvault.apk | grep -E "KDSL|APK Sig Block"</code> picks up the ID, joined to the first salt byte, <code>j</code> for <code>0x6a</code>:</p>
           <pre><code>  16368 KDSLj
   16412 APK Sig Block 42PK</code></pre>
-          <p>The extra pair does not break the signatures. The v2 and v3 schemes sign the ZIP entries, the central directory and the EOCD — not the signing block itself.</p>
-          <p>They also hash the EOCD as if its central directory offset pointed at the start of the block, so a pair added after signing leaves both valid. Verifiers skip IDs they do not know, and <code>apksigner verify -v quietvault.apk</code> passes:</p>
+          <p>The extra pair does not break the signatures. The v2 and v3 schemes sign the ZIP entries, the central directory and the EOCD, plus the signed data inside their own pairs — not the signing block as a whole, so other pairs in it are not covered.</p>
+          <p>They also hash the EOCD as if its central directory offset pointed at the start of the block, so a pair added after signing leaves both valid. Verifiers skip IDs they do not know, and <code>apksigner verify -v quietvault.apk</code>, from build-tools 37.0.0, passes:</p>
           <pre><code>Verifies
 Verified using v1 scheme (JAR signing): false
 Verified using v2 scheme (APK Signature Scheme v2): true
@@ -419,15 +419,15 @@ Number of signers: 1</code></pre>
           <p>The other input is the v2 digest, and <code>extractV2Digest</code> does not walk the v2 pair's structure. The method reads a length at offset 24 of the pair value and the digest right after it, at 28.</p>
           <p>The six 32-bit fields it ignores are the length prefixes of the signer list, the signer, the signed data, the digest list and the first digest record — and that record's algorithm ID.</p>
           <p>The algorithm is <code>0x0103</code>, RSASSA-PKCS1-v1_5 with SHA2-256, so the digest is 32 bytes — the v2 content digest, which is not a SHA-256 of the file.</p>
-          <p>The signed sections are cut into 1 MiB chunks, every chunk is hashed with a prefix, and the chunk hashes are hashed together with a prefix of their own. Reading the stored value is simpler than recomputing it, and a recomputation per the scheme gives the same <code>e5a6a6b1...</code>.</p>
-          <p>The digest also binds the keys to the APK. A patched build has to be signed again, which stores a new digest and with it a new keystream. apksigner also rebuilds the signing block without the <code>0x4C53444B</code> pair, so <code>verifyFlag</code> returns false before it decrypts anything. A patched app that prints the preimage has to carry the original digest, salt and target itself.</p>
+          <p>The signed sections are cut into 1 MiB chunks, every chunk is hashed with a prefix, and the chunk hashes are hashed together with a prefix of their own. Reading the stored value is simpler than recomputing it, and a recomputation per the scheme gives the same digest (<code>e5a6a6b1...</code>).</p>
           <p><code>deriveKeystream</code> hashes digest, salt and a one-byte counter, starting from 0, until it has at least 40 bytes (two SHA-256 outputs), and reads ten big-endian words. Round key <code>i</code> is <code>LINES[i] ^ ks[i]</code>.</p>
-          <p>Every line number is below 2,048, so it only touches the low 11 bits of its round key, and the rest comes from the hash. Ten of them are still far too many bits to guess, though.</p>
+          <p>Every line number is below 2,048, so it only touches the low 11 bits of its round key, and the rest comes from the hash. Ten of them still add up to 110 bits, far too many to guess.</p>
+          <p>The digest also binds the keys to the APK. A patched build has to be signed again, which stores a new digest and with it a new keystream. apksigner also rebuilds the signing block without the <code>0x4C53444B</code> pair, so <code>verifyFlag</code> returns false before it decrypts anything — any patched build has to carry the original digest, salt and target, or read them from an untouched copy of the APK.</p>
         </section>
 
         <section id="solve">
           <h2>Step 5 — solve.py</h2>
-          <p>The constants in the script were copied by hand — the ten line numbers, and from jadx <code>SBOX</code>, <code>INV_PERM</code>, the inverse mix matrix, <code>0x9E</code>, <code>0x1B</code> and the two pair IDs. Digest, salt and target come from the APK at run time, and <code>INV_SBOX</code> is rebuilt from <code>SBOX</code>.</p>
+          <p>The constants in the script were copied by hand — the ten line numbers, plus <code>SBOX</code>, <code>INV_PERM</code>, the inverse mix matrix, <code>0x9E</code>, <code>0x1B</code> and the two pair IDs from jadx. Digest, salt and target come from the APK at run time, and <code>INV_SBOX</code> is rebuilt from <code>SBOX</code>.</p>
           <pre><code>#!/usr/bin/env python3
 # solve.py &lt;quietvault.apk&gt;
 import hashlib, struct, sys
@@ -540,12 +540,12 @@ if __name__ == "__main__":
 [*] rk     : 674e8195 68ecdb77 137f1575 e84b596f e37233e6 9e714b86 3c0cbfe8 5e7ba59c 923e4bba 160aa48d
 [+] preimage : &lt;32 hex chars&gt;
 [+] CTF{&lt;64 hex chars&gt;}</code></pre>
-          <p>The 64 hex characters inside the braces are the unlock code. The app wants them bare, because <code>hexToBytes</code> rejects <code>{</code> and <code>}</code>. Upper or lower case both work, since it goes through <code>Character.digit</code>.</p>
+          <p>The 64 hex characters inside the braces are the unlock code. The app wants them bare: <code>CTF{...}</code> is 69 characters, an odd length, so <code>hexToBytes</code> returns <code>null</code> before it checks a single character. Upper or lower case both work, since it goes through <code>Character.digit</code>.</p>
         </section>
 
         <section id="hint">
           <h2>A hint that asks for half the code</h2>
-          <p>The text field's hint says <code>Enter 32-char hex unlock code</code>. <code>verifyFlag</code> wants 32 bytes, which is 64 hex characters. A 32-character code decodes to 16 bytes and fails the length check before anything is decrypted.</p>
+          <p>The hint asks for 32 characters, but <code>verifyFlag</code> wants 32 bytes — 64 hex characters. A 32-character code decodes to 16 bytes and fails the length check before anything is decrypted.</p>
           <p>The hint mixes up bytes and characters, and it shipped that way. That does not block the solve — the length is right there in <code>verifyFlag</code>, and the comparison is against a SHA-256. A player who trusts the hint and tries 32-character codes on a device gets <code>ACCESS DENIED</code> every time, whatever the code.</p>
         </section>
 
