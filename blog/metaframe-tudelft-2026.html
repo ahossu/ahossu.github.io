@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+
+    <title>METAFRAME (TU Delft CTF 2026) — Coroutine Line Numbers as an AES Key</title>
+    <meta name="description" content="Writeup for METAFRAME (TU Delft CTF 2026) — read the line numbers Kotlin stores in @DebugMetadata, map each plan value to its coroutine label in the state machine, and rebuild the AES key that R8's renamed label field breaks at runtime">
+    <meta property="og:title" content="METAFRAME (TU Delft CTF 2026) — Coroutine Line Numbers as an AES Key" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content="article" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+
+    <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/jpeg" href="../avatar.jpg">
+
+    <style>
+      :root {
+        --bg: #121212;
+        --fg: #e0e0e0;
+        --accent: #61dafb;
+        --border: #333;
+        --muted: #a0a0a0;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: 'Work Sans', sans-serif;
+        line-height: 1.6;
+      }
+
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+
+      .wrapper {
+        max-width: 768px;
+        margin: 0 auto;
+        padding: 2rem 1rem 3rem;
+      }
+
+      .site-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 3rem;
+      }
+      .site-title { font-weight: 700; font-size: 1.5rem; color: var(--fg); }
+      .site-logo { height: 48px; width: 48px; border-radius: 50%; object-fit: cover; }
+
+      .post { max-width: 768px; margin: 0 auto; }
+
+      .post-header h1 { margin: 0 0 0.5rem; font-size: 2rem; font-weight: 500; }
+      .post-subtitle { margin: 0 0 0.75rem; opacity: 0.8; font-size: 1rem; }
+      .post-meta {
+        margin: 0 0 1.5rem;
+        font-size: 0.9rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      .post-tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+      .tag {
+        font-size: 0.75rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255,255,255,0.02);
+      }
+
+      .post-toc {
+        margin: 2rem 0;
+        padding: 1rem 1.25rem;
+        border-radius: 0.75rem;
+        border: 1px solid var(--border);
+        background: #181818;
+      }
+      .post-toc-title {
+        margin: 0 0 0.5rem;
+        font-size: 0.95rem;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        opacity: 0.8;
+      }
+      .post-toc ul { margin: 0; padding-left: 1.25rem; font-size: 0.95rem; }
+      .post-toc li { margin: 0.1rem 0; }
+
+      section + section { margin-top: 2rem; }
+      h2 { font-size: 1.4rem; margin-bottom: 0.5rem; font-weight: 500; }
+      h3 { font-size: 1.15rem; margin-bottom: 0.4rem; font-weight: 500; }
+      p { margin: 0 0 0.9rem; }
+      ul, ol { padding-left: 1.25rem; margin-top: 0; margin-bottom: 0.9rem; }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        font-size: 0.9rem;
+        background: rgba(255,255,255,0.04);
+        padding: 0.15rem 0.3rem;
+        border-radius: 0.25rem;
+      }
+
+      pre {
+        margin: 0 0 1.25rem;
+        padding: 0.85rem 1rem;
+        background: #0b0b0b;
+        border-radius: 0.5rem;
+        border: 1px solid #1f1f1f;
+        overflow-x: auto;
+      }
+      pre code { background: transparent; padding: 0; }
+
+      .note {
+        padding: 0.75rem 1rem;
+        border-radius: 0.5rem;
+        border: 1px solid var(--border);
+        background: #181818;
+        font-size: 0.92rem;
+        margin-bottom: 1rem;
+      }
+
+      .back-link { margin: 0 0 2rem; font-size: 0.95rem; }
+
+      .site-footer {
+        border-top: 1px solid var(--border);
+        margin-top: 3rem;
+        padding-top: 1rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .site-footer p { margin: 0; font-size: 0.9rem; opacity: 0.6; }
+    </style>
+  </head>
+  <body>
+    <div class="wrapper">
+
+      <header class="site-header">
+        <a href="/" class="site-title">Alexandru Hossu</a>
+        <img src="../avatar.jpg" alt="Logo" class="site-logo">
+      </header>
+
+      <article class="post">
+        <p class="back-link">← <a href="/blog/">Back to blog</a></p>
+
+        <header class="post-header">
+          <h1>METAFRAME (TU Delft CTF 2026) — Coroutine Line Numbers as an AES Key</h1>
+          <p class="post-subtitle">
+            A release build of a Kotlin notes app with one encrypted payload inside. The AES key is the
+            hash of sixteen source line numbers, which the app collects at runtime from its own coroutine
+            stack frames. Those numbers live in <code>@DebugMetadata</code>. R8 kept the annotation but
+            renamed the field the Kotlin runtime needs to index it, so the shipped app decrypts garbage
+            and the key has to be rebuilt from the bytecode.
+          </p>
+          <p class="post-meta">
+            <span>rev • Android • Kotlin</span>
+            <span>TU Delft CTF 2026</span>
+            <span>Challenge by Alexandru Hossu</span>
+          </p>
+          <div class="post-tags">
+            <span class="tag">Android</span>
+            <span class="tag">Kotlin</span>
+            <span class="tag">Coroutines</span>
+            <span class="tag">R8</span>
+            <span class="tag">AES-CTR</span>
+          </div>
+        </header>
+
+        <nav class="post-toc">
+          <p class="post-toc-title">On this page</p>
+          <ul>
+            <li><a href="#setup">Challenge setup</a></li>
+            <li><a href="#decrypt">Step 1 — the decrypt path</a></li>
+            <li><a href="#metadata">Step 2 — line numbers from @DebugMetadata</a></li>
+            <li><a href="#labels">Step 3 — which branch gets which label</a></li>
+            <li><a href="#solve">Step 4 — solve.py</a></li>
+            <li><a href="#garbage">Why the release build prints garbage</a></li>
+          </ul>
+        </nav>
+
+        <section id="setup">
+          <h2>Challenge setup</h2>
+          <p>You get <code>notesync.apk</code>, 708,454 bytes, and nothing to connect to. The app is NoteSync 2.1.4, package <code>com.notesync.app</code>, a release build with R8 applied, <code>minSdk 26</code>, <code>targetSdk 35</code>, not debuggable. There is no native code and no <code>INTERNET</code> permission.</p>
+          <p>According to the description, the last payload is still inside the app, encrypted. Its owner believed the key comes from something that would not survive decompilation. An instrumented copy only decrypted garbage — so either the key source behaves differently on other devices, or this is not the build the handler tested.</p>
+          <p>The screen agrees with that. The status line reads <code>PAYLOAD ENCRYPTED — OFFLINE</code> above a <code>DECRYPT</code> button, and pressing the button replaces the status with 48 bytes of noise, decoded as UTF-8.</p>
+        </section>
+
+        <section id="decrypt">
+          <h2>Step 1 — the decrypt path</h2>
+          <p>The button starts a coroutine that switches to <code>Dispatchers.IO</code> and calls <code>Y.c.a</code> (<code>SyncManager.processSession</code> after R8) and then a decrypt that R8 inlined into the coroutine body. jadx 1.5.7 renders the end of it like this:</p>
+          <pre><code>    byte[] bArrDigest = MessageDigest.getInstance("SHA-256").digest(bArr);
+    g.d(bArrDigest, "digest(...)");
+    byte[] bArrCopyOf = Arrays.copyOf(bArrDigest, 16);
+    g.d(bArrCopyOf, "copyOf(...)");
+    Cipher cipher = Cipher.getInstance("AES/CTR/NoPadding");
+    cipher.init(2, new SecretKeySpec(bArrCopyOf, "AES"), new IvParameterSpec(cVar.f541d));
+    byte[] bArrDoFinal = cipher.doFinal(cVar.f542e);
+    g.d(bArrDoFinal, "doFinal(...)");
+    return new String(bArrDoFinal, n0.a.f1859a);</code></pre>
+          <p>AES-128 in CTR mode, with the first 16 bytes of a SHA-256 as the key. The IV and the 48-byte ciphertext are <code>fill-array-data</code> payloads in <code>Y.c.&lt;init&gt;</code>, next to a sixteen-entry <code>int[]</code> plan with values from 0 to 7.</p>
+          <p>The hashed bytes come from a trace array, also in <code>Y.c</code>. Each step of the session goes through one small method, <code>Y.c.b(String, Y.b)</code>, which jadx decompiles correctly:</p>
+          <pre><code>public final Integer b(String str, b bVar) {
+    StackTraceElement stackTraceElementS = bVar.s();
+    int i2 = this.f540c;
+    int[] iArr = this.f539b;
+    if (i2 &lt; iArr.length) {
+        this.f540c = i2 + 1;
+        iArr[i2] = stackTraceElementS != null ? stackTraceElementS.getLineNumber() : -1;
+    }
+    return new Integer(str.length());
+}</code></pre>
+          <p>The string argument only contributes its length — and nothing uses that. What goes into the trace is the line number of a stack trace element, taken from <code>bVar</code> — the continuation of <code>processSession</code>, class <code>Y.b</code>. Sixteen calls give sixteen line numbers, each cast to a byte before hashing.</p>
+        </section>
+
+        <section id="metadata">
+          <h2>Step 2 — line numbers from @DebugMetadata</h2>
+          <p>A Kotlin continuation has no real stack frame to ask. <code>s()</code> is <code>BaseContinuationImpl.getStackTraceElement</code>, inherited from the stdlib, and it builds the element from an annotation the compiler attaches to every continuation class. On <code>Y.b</code>, dexdump shows it in full:</p>
+          <pre><code>Class #305 annotations:
+Annotations on class
+  VISIBILITY_RUNTIME Lkotlin/coroutines/jvm/internal/DebugMetadata; c="com.notesync.app.SyncManager" f="SyncManager.kt" i={ 0 1 2 3 4 5 6 7 } l={ 20 24 29 32 37 40 45 50 } m="processSession" n={ "this" "this" "this" "this" "this" "this" "this" "this" } s={ "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" }</code></pre>
+          <p>The stdlib reads five of those elements here — <code>v</code>, <code>l</code>, <code>c</code>, <code>m</code> and <code>f</code>. <code>i</code>, <code>n</code> and <code>s</code> describe spilled variables and play no part.</p>
+          <p><code>l</code> is the one that matters. That array holds the source line of every suspension point in <code>processSession</code>, indexed by the state machine's <code>label</code> minus one, and the stdlib reads the current <code>label</code> out of the continuation by reflection.</p>
+          <p>In the source, those lines are the eight branches of a <code>when</code>, with blank lines between them that make the gaps irregular:</p>
+          <pre><code>18        for (phase in plan) {
+19            total += when (phase) {
+20                3 -&gt; syncStep("data")
+24                0 -&gt; syncStep("init")
+29                6 -&gt; syncStep("ack")
+32                1 -&gt; syncStep("auth")
+37                5 -&gt; syncStep("hash")
+40                2 -&gt; syncStep("cert")
+45                7 -&gt; syncStep("seal")
+50                else -&gt; syncStep("sign")</code></pre>
+          <p>Kotlin numbers suspension points in the order the calls appear in the compiled method, and for this <code>when</code> that is source order. Label 1 is line 20, label 2 is line 24, and so on up to label 8 at line 50.</p>
+          <p>The annotation itself survives decompilation untouched — jadx 1.5.7 prints it on <code>Y.b</code>:</p>
+          <pre><code>@DebugMetadata(c = "com.notesync.app.SyncManager", f = "SyncManager.kt", i = {0, 1, 2, 3, 4, 5, 6, 7}, l = {20, 24, 29, 32, 37, 40, 45, 50}, m = "processSession", n = {"this", "this", "this", "this", "this", "this", "this", "this"}, s = {"L$0", "L$0", "L$0", "L$0", "L$0", "L$0", "L$0", "L$0"})</code></pre>
+          <p>What does not survive is everything that would make those numbers easy to place. The dex line table no longer has the real lines. In the app's own methods, R8 replaced every position with the dex pc plus one — the constructor of <code>Y.b</code> reads:</p>
+          <pre><code>      positions     :
+        0x0000 line=1
+        0x0001 line=2
+        0x0002 line=3
+        0x0003 line=4
+        0x0004 line=5
+        0x0005 line=6</code></pre>
+          <p>The real mapping exists only in the build's <code>mapping.txt</code> — not in the APK. The line numbers the key needs are in <code>l</code> and nowhere else.</p>
+        </section>
+
+        <section id="labels">
+          <h2>Step 3 — which branch gets which label</h2>
+          <p><code>l</code> gives eight line numbers, and the plan gives sixteen values from 0 to 7. Which plan value lands on which label is decided in <code>Y.c.a</code>, the <code>processSession</code> state machine, and jadx 1.5.7 cannot decompile it:</p>
+          <pre><code>/*  JADX ERROR: StackOverflowError in pass: RegionMakerVisitor
+    java.lang.StackOverflowError
+    ...
+    */
+public final java.lang.Object a(d0.c r12) {
+    /*
+        Method dump skipped, instruction units count: 464
+        To view this dump add '--comments-level debug' option
+    */
+    throw new UnsupportedOperationException("Method not decompiled: Y.c.a(d0.c):java.lang.Object");
+}</code></pre>
+          <p>jadx 1.4.6 fails on the same method with <code>Code decompiled incorrectly</code>. The table has to come from dexdump or smali.</p>
+          <p>Inside the loop, the current plan value goes into <code>v12</code> and runs through a chain of <code>if-eq</code> tests. Every branch stores its label into <code>Y.b.k</code> (the renamed <code>label</code>) right before the call:</p>
+          <pre><code>00ae: if-ge v5, v4, 01b3 // +0105
+00b0: aget v12, v6, v5
+00b2: const/4 v8, #int 2 // #2
+00b3: if-eqz v12, 0194 // +00e1
+00b5: if-eq v12, v3, 0177 // +00c2
+00b7: const/4 v9, #int 6 // #6
+00b8: if-eq v12, v8, 015b // +00a3
+00ba: const/4 v8, #int 3 // #3
+00bb: if-eq v12, v8, 013f // +0084
+00bd: const/4 v10, #int 5 // #5
+00be: if-eq v12, v10, 0121 // +0063
+00c0: if-eq v12, v9, 0103 // +0043
+00c2: const/4 v8, #int 7 // #7
+00c3: if-eq v12, v8, 00e5 // +0022
+00c5: iput-object v7, v0, LY/b;.d:LY/c; // field@0227
+00c7: iput-object v6, v0, LY/b;.e:[I // field@0228
+00c9: iput v5, v0, LY/b;.f:I // field@0229
+00cb: iput v4, v0, LY/b;.g:I // field@022a
+00cd: iput v2, v0, LY/b;.h:I // field@022b
+00cf: const/16 v12, #int 8 // #8
+00d1: iput v12, v0, LY/b;.k:I // field@022e
+00d3: const-string v12, "sign" // string@16d2
+00d5: invoke-virtual {v7, v12, v0}, LY/c;.b:(Ljava/lang/String;LY/b;)Ljava/lang/Integer; // method@043d
+...
+00ef: iput v8, v0, LY/b;.k:I // field@022e
+00f1: const-string v12, "seal" // string@1539
+00f3: invoke-virtual {v7, v12, v0}, LY/c;.b:(Ljava/lang/String;LY/b;)Ljava/lang/Integer; // method@043d</code></pre>
+          <p>The fall-through case is plan value 4 — it stores label 8 and calls <code>sign</code>. <code>v3</code> holds 1, set near the top of the method.</p>
+          <p><code>v8</code> is the register to watch. It holds 2, then 3, then 7 as the chain goes on, so <code>iput v8</code> in the <code>seal</code> branch stores 7, not the 2 it held when the chain started. Read carefully, branch by branch, the chain gives:</p>
+          <pre><code>plan value   branch   label   l[label-1]
+0            init     2       24
+1            auth     4       32
+2            cert     6       40
+3            data     1       20
+4            sign     8       50
+5            hash     5       37
+6            ack      3       29
+7            seal     7       45</code></pre>
+          <p>The resume <code>packed-switch</code> at the top of <code>Y.c.a</code>, which maps each label back to its call site on re-entry, confirms the label-to-branch half of the table and makes a good cross-check.</p>
+          <p>Applied to the plan <code>{0,1,2,3,2,4,5,3,6,7,4,6,1,5,7,0}</code>, it gives the trace — <code>24, 32, 40, 20, 40, 50, 37, 20, 29, 45, 50, 29, 32, 37, 45, 24</code>. SHA-256 of those sixteen bytes, cut to 16 bytes, is the AES key.</p>
+          <div class="note">
+            The table can also be skipped. <code>l</code> and the plan are both visible in jadx, and trying all 8! = 40,320 mappings from plan value to label produces exactly one plaintext that starts with <code>TUDCTF{</code> — in under a second.
+          </div>
+        </section>
+
+        <section id="solve">
+          <h2>Step 4 — solve.py</h2>
+          <p>The script parses every <code>@DebugMetadata</code> annotation in the dex and scans it for byte and int <code>fill-array-data</code> payloads of 8 to 256 entries. Then it tries each eight-entry <code>l</code> against each plan, IV and ciphertext until a plaintext starts with <code>TUDCTF{</code>.</p>
+          <p><code>LABEL_OF</code>, the plan-value-to-label table, is hardcoded from the if-chain above. Everything else comes out of the dex. pycryptodome is the only dependency.</p>
+          <pre><code>import hashlib
+import re
+import struct
+import sys
+import zipfile
+
+from Crypto.Cipher import AES
+from Crypto.Util import Counter
+
+
+def uleb(d, p):
+    r = s = 0
+    while True:
+        b = d[p]
+        p += 1
+        r |= (b &amp; 0x7f) &lt;&lt; s
+        if not b &amp; 0x80:
+            return r, p
+        s += 7
+
+
+def value(d, p):
+    b = d[p]
+    p += 1
+    vt, va = b &amp; 0x1f, b &gt;&gt; 5
+    if vt in (0x00, 0x02, 0x03, 0x04, 0x06, 0x10, 0x11):
+        n = va + 1
+        return int.from_bytes(d[p:p + n], 'little', signed=vt in (0x00, 0x02, 0x04, 0x06)), p + n
+    if vt in (0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b):
+        n = va + 1
+        return (vt, int.from_bytes(d[p:p + n], 'little')), p + n
+    if vt == 0x1c:
+        n, p = uleb(d, p)
+        out = []
+        for _ in range(n):
+            v, p = value(d, p)
+            out.append(v)
+        return out, p
+    if vt == 0x1d:
+        return annotation(d, p)
+    if vt == 0x1e:
+        return None, p
+    if vt == 0x1f:
+        return bool(va), p
+    raise ValueError(hex(vt))
+
+
+def annotation(d, p):
+    t, p = uleb(d, p)
+    n, p = uleb(d, p)
+    el = {}
+    for _ in range(n):
+        k, p = uleb(d, p)
+        v, p = value(d, p)
+        el[k] = v
+    return (t, el), p
+
+
+def debug_metadata(dex):
+    h = struct.unpack_from('&lt;12I', dex, 56)
+    sids = struct.unpack_from(f'&lt;{h[0]}I', dex, h[1])
+    tids = struct.unpack_from(f'&lt;{h[2]}I', dex, h[3])
+
+    def s(i):
+        n, p = uleb(dex, sids[i])
+        return dex[p:p + n].decode('utf-8', 'replace')
+
+    names = {s(i): i for i in range(h[0])}
+    dm = [i for i in range(h[2]) if s(tids[i]) == 'Lkotlin/coroutines/jvm/internal/DebugMetadata;']
+    if not dm:
+        return []
+    found = []
+    for ci in range(h[10]):
+        cd = struct.unpack_from('&lt;8I', dex, h[11] + ci * 32)
+        if not cd[5]:
+            continue
+        aso = struct.unpack_from('&lt;I', dex, cd[5])[0]
+        if not aso:
+            continue
+        n = struct.unpack_from('&lt;I', dex, aso)[0]
+        for i in range(n):
+            ao = struct.unpack_from('&lt;I', dex, aso + 4 + 4 * i)[0]
+            (t, el), _ = annotation(dex, ao + 1)
+            if t != dm[0]:
+                continue
+            m = el.get(names.get('m'))
+            found.append({
+                'class': s(tids[cd[0]]),
+                'method': s(m[1]) if isinstance(m, tuple) else None,
+                'file': s(el[names['f']][1]) if 'f' in names and names['f'] in el else None,
+                'l': el.get(names.get('l')),
+            })
+    return found
+
+
+def fill_arrays(dex, width):
+    out = []
+    for m in re.finditer(b'\x00\x03' + bytes([width, 0]), dex):
+        p = m.start()
+        if p % 4:
+            continue
+        size = struct.unpack_from('&lt;I', dex, p + 4)[0]
+        if 8 &lt;= size &lt;= 256:
+            raw = dex[p + 8:p + 8 + size * width]
+            out.append(bytes(raw) if width == 1 else list(struct.unpack_from(f'&lt;{size}i', raw)))
+    return out
+
+
+LABEL_OF = {3: 1, 0: 2, 6: 3, 1: 4, 5: 5, 2: 6, 7: 7, 4: 8}
+
+
+def main(apk):
+    with zipfile.ZipFile(apk) as z:
+        dexes = [z.read(n) for n in sorted(z.namelist()) if re.fullmatch(r'classes\d*\.dex', n)]
+
+    metas, arrays, plans = [], [], []
+    for d in dexes:
+        metas += debug_metadata(d)
+        arrays += fill_arrays(d, 1)
+        plans += [a for a in fill_arrays(d, 4) if all(0 &lt;= v &lt; 8 for v in a)]
+
+    print('DebugMetadata annotations:')
+    for m in metas:
+        print(f"  {m['class']}  m={m['method']}  f={m['file']}  l={m['l']}")
+
+    ivs = [a for a in arrays if len(a) == 16]
+    blobs = [a for a in arrays if 40 &lt;= len(a) &lt;= 64]
+    print(f'byte arrays: {len(arrays)} total, {len(ivs)} of 16 bytes, {len(blobs)} candidate blobs')
+    print(f'int arrays with values 0..7 (sync plans): {plans}')
+
+    for m, plan in ((m, p) for m in metas for p in plans):
+        if len(m['l']) != 8:
+            continue
+        trace = [m['l'][LABEL_OF[ph] - 1] for ph in plan]
+        raw = bytes(v &amp; 0xff for v in trace)
+        key = hashlib.sha256(raw).digest()[:16]
+        for iv in ivs:
+            ctr = Counter.new(128, initial_value=int.from_bytes(iv, 'big'))
+            for blob in blobs:
+                pt = AES.new(key, AES.MODE_CTR, counter=ctr).decrypt(blob)
+                ctr = Counter.new(128, initial_value=int.from_bytes(iv, 'big'))
+                if pt.startswith(b'TUDCTF{'):
+                    print(f"\nkey source: {m['class']} l={m['l']}")
+                    print(f'plan      : {plan}')
+                    print(f'trace     : {trace}')
+                    print(f'key bytes : {raw.hex()}')
+                    print(f'AES key   : {key.hex()}')
+                    print(f'IV        : {iv.hex()}')
+                    print(f'\n{pt.decode()}')
+                    return
+    print('no match')
+
+
+if __name__ == '__main__':
+    main(sys.argv[1] if len(sys.argv) &gt; 1 else 'chal/notesync.apk')</code></pre>
+          <p>Expected output:</p>
+          <pre><code>DebugMetadata annotations:
+  LY/b;  m=processSession  f=SyncManager.kt  l=[20, 24, 29, 32, 37, 40, 45, 50]
+  Landroidx/lifecycle/j;  m=invokeSuspend  f=Lifecycle.kt  l=[]
+  Lcom/notesync/app/MainActivity$a$a;  m=invokeSuspend  f=MainActivity.kt  l=[23]
+  Lcom/notesync/app/MainActivity$a;  m=invokeSuspend  f=MainActivity.kt  l=[22]
+byte arrays: 2 total, 1 of 16 bytes, 1 candidate blobs
+int arrays with values 0..7 (sync plans): [[0, 1, 2, 3, 2, 4, 5, 3, 6, 7, 4, 6, 1, 5, 7, 0]]
+
+key source: LY/b; l=[20, 24, 29, 32, 37, 40, 45, 50]
+plan      : [0, 1, 2, 3, 2, 4, 5, 3, 6, 7, 4, 6, 1, 5, 7, 0]
+trace     : [24, 32, 40, 20, 40, 50, 37, 20, 29, 45, 50, 29, 32, 37, 45, 24]
+key bytes : 18202814283225141d2d321d20252d18
+AES key   : e698687d345a5cb3b6eaa2c75565ce30
+IV        : 4cc7ad44f013983235af8576918dfe4d
+
+TUDCTF{...}</code></pre>
+        </section>
+
+        <section id="garbage">
+          <h2>Why the release build prints garbage</h2>
+          <p>The description's instrumented copy was not unlucky. The stdlib finds the current label with <code>getDeclaredField("label")</code> on the continuation class, and in this build the field is called <code>k</code>.</p>
+          <p>The lookup throws <code>NoSuchFieldException</code>, the stdlib catches it and uses -1, and <code>getStackTraceElement</code> returns an element with line -1. All sixteen trace entries are -1 — the key is the first half of SHA-256 over sixteen <code>0xff</code> bytes, <code>5ac6a5945f16500911219129984ba8b3</code>, and the decrypted bytes start with <code>9e dd 46 08</code>.</p>
+          <p>Nothing about the device changes that — the lookup fails the same way on every phone, because the field name is baked into the dex. The build's keep rules protect the annotation class with <code>-keep class kotlin.coroutines.jvm.internal.DebugMetadata { *; }</code>, but nothing keeps the <code>label</code> field the stdlib reads it with.</p>
+          <p>A debug build of the same source keeps <code>label</code>, carries the same annotation, IV and ciphertext, and prints the flag. That is the build the handler tested.</p>
+          <p>Every other way of reading the line numbers fails too. These are the first 12 bytes of plaintext for each wrong turn, with the correct one cut to the flag prefix:</p>
+          <pre><code>release runtime: sixteen -1 (0xff)                         ok=False  pt[:12]=9edd46088c89d46c49e4280f
+l as-is (8 bytes, label order)                             ok=False  pt[:12]=eb5ad828bc6211e3928620c2
+naive: trace[i] = l[plan[i]] (plan value = label-1)        ok=False  pt[:12]=169a4984db0b29af2fd0ea81
+l sorted by i-array {0..7} (identity) = same as naive      ok=False  pt[:12]=169a4984db0b29af2fd0ea81
+dex .line (pc+1) at each call site instead of l            ok=False  pt[:12]=5ddfa6f88071592c219b4054
+MainActivity l={22}+{23} as a 2-byte key input             ok=False  pt[:12]=51457d592a65030a22072eff
+correct: l[LABEL_OF[p]-1]                                  ok=True  pt[:12]=5455444354467b...</code></pre>
+          <p>The dex positions are the most tempting of them, because they are line numbers attached to the right call sites. After R8 they are only program counters plus one.</p>
+        </section>
+
+      </article>
+
+      <footer class="site-footer">
+        <p>2026 &copy; Alexandru Hossu</p>
+      </footer>
+
+    </div>
+  </body>
+</html>

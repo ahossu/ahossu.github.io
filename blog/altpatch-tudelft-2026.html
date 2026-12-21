@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+
+    <title>ALTPATCH (TU Delft CTF 2026) — Load-Time Constant Patching in a Kernel Module</title>
+    <meta name="description" content="Writeup for ALTPATCH (TU Delft CTF 2026) — rebuild the CPU fingerprint sentinel.ko reads through pv_ops, find the POPCNT ALTERNATIVE() sites that replace vault.ko's visible constants at load time, invert the check, and decrypt the vault">
+    <meta property="og:title" content="ALTPATCH (TU Delft CTF 2026) — Load-Time Constant Patching in a Kernel Module" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content="article" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+
+    <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/jpeg" href="../avatar.jpg">
+
+    <style>
+      :root {
+        --bg: #121212;
+        --fg: #e0e0e0;
+        --accent: #61dafb;
+        --border: #333;
+        --muted: #a0a0a0;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: 'Work Sans', sans-serif;
+        line-height: 1.6;
+      }
+
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+
+      .wrapper {
+        max-width: 768px;
+        margin: 0 auto;
+        padding: 2rem 1rem 3rem;
+      }
+
+      .site-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 3rem;
+      }
+      .site-title { font-weight: 700; font-size: 1.5rem; color: var(--fg); }
+      .site-logo { height: 48px; width: 48px; border-radius: 50%; object-fit: cover; }
+
+      .post { max-width: 768px; margin: 0 auto; }
+
+      .post-header h1 { margin: 0 0 0.5rem; font-size: 2rem; font-weight: 500; }
+      .post-subtitle { margin: 0 0 0.75rem; opacity: 0.8; font-size: 1rem; }
+      .post-meta {
+        margin: 0 0 1.5rem;
+        font-size: 0.9rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      .post-tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+      .tag {
+        font-size: 0.75rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255,255,255,0.02);
+      }
+
+      .post-toc {
+        margin: 2rem 0;
+        padding: 1rem 1.25rem;
+        border-radius: 0.75rem;
+        border: 1px solid var(--border);
+        background: #181818;
+      }
+      .post-toc-title {
+        margin: 0 0 0.5rem;
+        font-size: 0.95rem;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        opacity: 0.8;
+      }
+      .post-toc ul { margin: 0; padding-left: 1.25rem; font-size: 0.95rem; }
+      .post-toc li { margin: 0.1rem 0; }
+
+      section + section { margin-top: 2rem; }
+      h2 { font-size: 1.4rem; margin-bottom: 0.5rem; font-weight: 500; }
+      h3 { font-size: 1.15rem; margin-bottom: 0.4rem; font-weight: 500; }
+      p { margin: 0 0 0.9rem; }
+      ul, ol { padding-left: 1.25rem; margin-top: 0; margin-bottom: 0.9rem; }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        font-size: 0.9rem;
+        background: rgba(255,255,255,0.04);
+        padding: 0.15rem 0.3rem;
+        border-radius: 0.25rem;
+      }
+
+      pre {
+        margin: 0 0 1.25rem;
+        padding: 0.85rem 1rem;
+        background: #0b0b0b;
+        border-radius: 0.5rem;
+        border: 1px solid #1f1f1f;
+        overflow-x: auto;
+      }
+      pre code { background: transparent; padding: 0; }
+
+      .note {
+        padding: 0.75rem 1rem;
+        border-radius: 0.5rem;
+        border: 1px solid var(--border);
+        background: #181818;
+        font-size: 0.92rem;
+        margin-bottom: 1rem;
+      }
+
+      .back-link { margin: 0 0 2rem; font-size: 0.95rem; }
+
+      .site-footer {
+        border-top: 1px solid var(--border);
+        margin-top: 3rem;
+        padding-top: 1rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .site-footer p { margin: 0; font-size: 0.9rem; opacity: 0.6; }
+    </style>
+  </head>
+  <body>
+    <div class="wrapper">
+
+      <header class="site-header">
+        <a href="/" class="site-title">Alexandru Hossu</a>
+        <img src="../avatar.jpg" alt="Logo" class="site-logo">
+      </header>
+
+      <article class="post">
+        <p class="back-link">← <a href="/blog/">Back to blog</a></p>
+
+        <header class="post-header">
+          <h1>ALTPATCH (TU Delft CTF 2026) — Load-Time Constant Patching in a Kernel Module</h1>
+          <p class="post-subtitle">
+            Two kernel modules from a seized Ubuntu 24.04 server and a set of captures from the running
+            box. <code>sentinel.ko</code> fingerprints the CPU through <code>pv_ops</code> and keeps the
+            result in a keyring, and <code>vault.ko</code> checks a 64-bit code against it with three
+            constants that are not the ones in the disassembly — the kernel's <code>ALTERNATIVE()</code>
+            mechanism replaces them while the module loads, because the server's CPU has
+            <code>POPCNT</code>.
+          </p>
+          <p class="post-meta">
+            <span>rev • Linux Kernel</span>
+            <span>TU Delft CTF 2026</span>
+            <span>Challenge by Alexandru Hossu</span>
+          </p>
+          <div class="post-tags">
+            <span class="tag">Linux Kernel</span>
+            <span class="tag">Reverse Engineering</span>
+            <span class="tag">x86</span>
+            <span class="tag">ALTERNATIVE</span>
+            <span class="tag">pv_ops</span>
+          </div>
+        </header>
+
+        <nav class="post-toc">
+          <p class="post-toc-title">On this page</p>
+          <ul>
+            <li><a href="#setup">Challenge setup</a></li>
+            <li><a href="#sentinel">Step 1 — what sentinel.ko measures</a></li>
+            <li><a href="#hwid">Step 2 — the fingerprint from /proc/cpuinfo</a></li>
+            <li><a href="#vault">Step 3 — the check in vault.ko</a></li>
+            <li><a href="#alternatives">Step 4 — the constants that get replaced</a></li>
+            <li><a href="#decrypt">Step 5 — inverting and decrypting</a></li>
+            <li><a href="#solve">Step 6 — solve.py</a></li>
+            <li><a href="#traps">The code that only works without POPCNT</a></li>
+          </ul>
+        </nav>
+
+        <section id="setup">
+          <h2>Challenge setup</h2>
+          <p>The description is a case file. A VPS in Amsterdam runs Ubuntu 24.04 with the stock <code>6.8.0-146-generic</code> kernel. On every visit the operator reboots it, loads two modules by hand, works and unloads them.</p>
+          <p><code>sentinel</code> takes a hardware fingerprint and keeps it in a kernel keyring. <code>vault</code> takes a <code>code=</code> parameter, refuses to load when the code is wrong, and otherwise exposes something through <code>/proc/vault</code>, readable only by root. The captures were taken 27 minutes after boot, with both modules loaded, and nobody got to read <code>/proc/vault</code>. There is no server — the handout is the two modules and the captures:</p>
+          <pre><code>sentinel.ko                    8,896 B
+vault.ko                       8,936 B
+server-cpuinfo.txt             1,888 B
+server-dmesg.txt              38,706 B
+server-lsmod.txt               1,099 B
+server-modules-config.txt      5,295 B
+server-proc-keys.txt           4,952 B
+server-proc-modules.txt        1,454 B
+server-uptime.txt                222 B</code></pre>
+          <p>Both modules carry <code>vermagic=6.8.0-146-generic SMP preempt mod_unload modversions</code> and have no debug info and no static symbols. <code>sentinel_hwid</code>, <code>vault_step</code> and <code>vault_unseal</code> are gone, and only <code>init_module</code>, <code>cleanup_module</code>, <code>sentinel_get_key</code> and the imports keep their names — <code>file</code> still says "not stripped", because a <code>.ko</code> keeps the symbol table the loader needs. <code>vault.ko</code> imports <code>sentinel_get_key</code>, lsmod shows <code>sentinel</code> used by <code>vault</code>, and <code>/proc/keys</code> has one entry each:</p>
+          <pre><code>0370c855 I------     1 perm 1f030000     0     0 keyring   .sentinel: 1
+329871e8 I------     1 perm 0b010000     0     0 user      vault.hwid: 8</code></pre>
+          <p>An 8-byte <code>user</code> key called <code>vault.hwid</code>, in a keyring called <code>.sentinel</code>. The <code>8</code> is the payload length — the value itself is in none of the captures.</p>
+        </section>
+
+        <section id="sentinel">
+          <h2>Step 1 — what sentinel.ko measures</h2>
+          <p>The disassembly in this post is <code>objdump -dr -M intel --no-show-raw-insn</code>, one section at a time with <code>-j</code>. <code>init_module</code> makes four indirect calls that all go through <code>pv_ops</code>:</p>
+          <pre><code>  a9:	call   QWORD PTR [rip+0x0]        # af &lt;init_module+0x9f&gt;
+			ab: R_X86_64_PC32	pv_ops+0xcc
+...
+  cd:	mov    DWORD PTR [rbp-0x30],0x1
+  d4:	mov    DWORD PTR [rbp-0x28],0x0
+  db:	call   QWORD PTR [rip+0x0]        # e1 &lt;init_module+0xd1&gt;
+			dd: R_X86_64_PC32	pv_ops+0xac
+  e1:	mov    rdi,r12
+  e4:	call   QWORD PTR [rip+0x0]        # ea &lt;init_module+0xda&gt;
+			e6: R_X86_64_PC32	pv_ops+0xb4
+  ea:	mov    DWORD PTR [rbp-0x40],0x7
+...
+ 10b:	call   QWORD PTR [rip+0x0]        # 111 &lt;init_module+0x101&gt;
+			10d: R_X86_64_PC32	pv_ops+0xac
+ 111:	mov    eax,DWORD PTR [rbp-0x3c]
+...
+ 139:	shrd   rbx,rax,0x20</code></pre>
+          <p>Ubuntu's generic kernel is built with <code>CONFIG_PARAVIRT_XXL</code>. With it, <code>cpuid</code>, <code>rdmsr</code> and <code>wrmsr</code> in a module compile into calls through <code>pv_ops.cpu</code>, a <code>struct pv_cpu_ops</code> defined in <code>arch/x86/include/asm/paravirt_types.h</code>.</p>
+          <p>Each call site is <code>call [rip+disp32]</code> with an <code>R_X86_64_PC32</code> relocation, and the slot is the addend plus 4 — the displacement ends four bytes before the next instruction. In the 6.8 layout, <code>+0xb0</code> is <code>cpuid</code>, <code>+0xb8</code> is <code>read_msr</code>, and <code>+0xd0</code> is <code>write_msr_safe</code>.</p>
+          <p>So the sequence is <code>wrmsr_safe(0x8b, 0)</code>, <code>cpuid(1)</code>, <code>rdmsr(0x8b)</code>, <code>cpuid(7, 0)</code>. MSR <code>0x8b</code> is <code>IA32_UCODE_REV</code>, and the first three steps are the same dance the kernel's own <code>intel_get_microcode_revision()</code> does — with the native helpers there instead of <code>pv_ops</code>.</p>
+          <p>The <code>shrd rbx, rax, 0x20</code> at <code>+0x139</code> packs the result:</p>
+          <pre><code>hwid = CPUID.(EAX=7, ECX=0).EBX &lt;&lt; 32 | (MSR 0x8b &gt;&gt; 32)</code></pre>
+          <p>The low half is the microcode revision and the high half is the leaf 7 feature word. <code>key_create_or_update</code> stores the 8 bytes little-endian as <code>vault.hwid</code>, with permissions <code>0x0b010000</code>.</p>
+          <div class="note">
+            These <code>pv_ops</code> calls do not stay indirect. Each site has an entry in sentinel's <code>.altinstructions</code> with <code>X86_FEATURE_ALWAYS</code> and <code>ALT_FLAG_DIRECT_CALL</code>, and while the module loads <code>apply_alternatives()</code> rewrites the six-byte indirect call into a five-byte direct call to whatever the slot holds, plus a one-byte NOP. dmesg says <code>Booting paravirtualized kernel on bare hardware</code>, so on this box that is <code>native_cpuid</code> and the native MSR helpers. 6.8 has no separate <code>.parainstructions</code> section anymore.
+          </div>
+        </section>
+
+        <section id="hwid">
+          <h2>Step 2 — the fingerprint from /proc/cpuinfo</h2>
+          <p>The keyring never shows the value, but <code>server-cpuinfo.txt</code> holds both halves. Both CPUs report the same thing:</p>
+          <pre><code>microcode	: 0x1
+flags		: fpu de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx rdtscp lm constant_tsc rep_good nopl xtopology cpuid pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch pti fsgsbase bmi1 avx2 smep bmi2 erms rdseed adx smap xsaveopt arat</code></pre>
+          <p>The low half is <code>microcode : 0x1</code> — <code>/proc/cpuinfo</code> prints the same revision <code>intel_get_microcode_revision()</code> reads.</p>
+          <p>The high half has to be rebuilt from flag names. Leaf 7 EBX is the kernel's feature word 9, and nine of its names are in the line — <code>fsgsbase</code> bit 0, <code>bmi1</code> 3, <code>avx2</code> 5, <code>smep</code> 7, <code>bmi2</code> 8, <code>erms</code> 9, <code>rdseed</code> 18, <code>adx</code> 19 and <code>smap</code> 20. That gives <code>0x001c03a9</code>:</p>
+          <pre><code>hwid = 0x001c03a900000001      le64: 01 00 00 00 a9 03 1c 00</code></pre>
+          <p>Three bits of word 9 (6, 13 and 22) have no name in 6.8's <code>/proc/cpuinfo</code> — the line cannot rule them out. The last section shows why they do not change the answer.</p>
+        </section>
+
+        <section id="vault">
+          <h2>Step 3 — the check in vault.ko</h2>
+          <p><code>vault</code>'s <code>init_module</code> wants exactly 16 hex characters in <code>code</code>, turns them into 8 bytes with <code>hex2bin</code>, asks <code>sentinel_get_key</code> for the fingerprint, and fails with <code>-ENOKEY</code> when there is none. Then it runs the check, inlined:</p>
+          <pre><code>  78:	mov    rax,QWORD PTR [rbp-0x18]
+  7c:	bswap  rax
+  7f:	movabs rdi,0xff94274dc9db2b8
+  89:	movabs rcx,0x9d2621f8eff215f4
+  93:	movabs rdx,0xf0a14e251d40d321
+  9d:	xor    rax,rdi
+  a0:	xor    rcx,rsi
+  a3:	xor    rdx,rsi
+  a6:	xor    rax,rsi
+  a9:	ror    rax,0x11
+  ad:	xor    rax,rcx
+  b0:	ror    rax,0x7
+  b4:	xor    rax,rdx
+  b7:	movabs rdx,0x651a9fe624f092a4
+  c1:	cmp    rax,rdx
+  c4:	jne    133 &lt;init_module+0x123&gt;</code></pre>
+          <p>The code is loaded big-endian. Three 64-bit constants go into <code>rdi</code>, <code>rcx</code> and <code>rdx</code>, the fingerprint in <code>rsi</code> is XORed into every round, and the result is compared with <code>0x651a9fe624f092a4</code>:</p>
+          <pre><code>out = ror(ror(v ^ K1 ^ hw, 17) ^ K2 ^ hw, 7) ^ K3 ^ hw</code></pre>
+          <p>Every step inverts, so a code falls straight out of it. Taking <code>K1</code> to <code>K3</code> from this disassembly gives <code>217f2e7873e32f1f</code>, and on the server that code is wrong.</p>
+          <p>A wrong code makes <code>init_module</code> return <code>-EACCES</code>, and lsmod shows <code>vault</code> loaded — the operator's code passed on this machine. Whether <code>217f...</code> was that code depends on which constants actually ran, and the next step shows they are not the three in this disassembly.</p>
+        </section>
+
+        <section id="alternatives">
+          <h2>Step 4 — the constants that get replaced</h2>
+          <p><code>vault.ko</code> has two sections that rarely matter in a CTF module, <code>.altinstructions</code> and <code>.altinstr_replacement</code>. The first is 42 bytes, three entries of 14, with both offsets filled in by relocations. Below are <code>readelf -rW vault.ko</code> and <code>xxd -s 0x468 -l 42 vault.ko</code>, where <code>0x468</code> is the section's file offset from <code>readelf -S</code>:</p>
+          <pre><code>Relocation section '.rela.altinstructions' at offset 0x1368 contains 6 entries:
+    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend
+0000000000000000  0000000200000002 R_X86_64_PC32          0000000000000000 .init.text + 7f
+0000000000000004  0000000300000002 R_X86_64_PC32          0000000000000000 .altinstr_replacement + 0
+000000000000000e  0000000200000002 R_X86_64_PC32          0000000000000000 .init.text + 89
+0000000000000012  0000000300000002 R_X86_64_PC32          0000000000000000 .altinstr_replacement + a
+000000000000001c  0000000200000002 R_X86_64_PC32          0000000000000000 .init.text + 93
+0000000000000020  0000000300000002 R_X86_64_PC32          0000000000000000 .altinstr_replacement + 14
+
+00000468: 0000 0000 0000 0000 9700 0000 0a0a 0000  ................
+00000478: 0000 0000 0000 9700 0000 0a0a 0000 0000  ................
+00000488: 0000 0000 9700 0000 0a0a                 ..........</code></pre>
+          <p>A 6.8 <code>struct alt_instr</code> is two <code>s32</code> offsets, a 16-bit feature number, 16 bits of flags, and two length bytes. Each entry here points at one of the three <code>movabs</code> instructions (<code>.init.text+0x7f</code>, <code>+0x89</code>, <code>+0x93</code>) and at a 10-byte replacement, with feature <code>0x97</code> and lengths <code>0a 0a</code>.</p>
+          <p><code>0x97</code> is 151, or word 4, bit 23 — <code>X86_FEATURE_POPCNT</code>, CPUID leaf 1, ECX bit 23. The replacements load the same registers with different values:</p>
+          <pre><code>   0:	movabs rdi,0xf42b2fe547456f69
+   a:	movabs rcx,0x749b391761e37490
+  14:	movabs rdx,0x507e250f59ae35c7</code></pre>
+          <p>The source behind it is one macro per constant:</p>
+          <pre><code>#define vault_key(k, a, b)                                              \
+        asm volatile(ALTERNATIVE("movabsq $" #a ", %0",                 \
+                                 "movabsq $" #b ", %0",                 \
+                                 X86_FEATURE_POPCNT) : "=r" (k))</code></pre>
+          <p><code>module_finalize()</code> runs <code>apply_alternatives()</code> over <code>.altinstructions</code> before <code>init_module</code> executes. On a CPU with <code>POPCNT</code>, each <code>movabs</code> in <code>.init.text</code> is overwritten with its replacement. Without it, the original instructions run.</p>
+          <p>The server's flags line has <code>popcnt</code> — the real constants are the three in <code>.altinstr_replacement</code>. The ones objdump shows in <code>.init.text</code> are what a CPU without <code>POPCNT</code> would run, and that machine does not exist here.</p>
+        </section>
+
+        <section id="decrypt">
+          <h2>Step 5 — inverting and decrypting</h2>
+          <p>Each real constant is XORed with the fingerprint in the round, so the effective keys are:</p>
+          <pre><code>K1 = 0xf42b2fe547456f69 ^ hw = 0xf4372c4c47456f68
+K2 = 0x749b391761e37490 ^ hw = 0x74873abe61e37491
+K3 = 0x507e250f59ae35c7 ^ hw = 0x506226a659ae35c6</code></pre>
+          <p>Running the check backwards (XOR, rotate left, XOR, rotate left, XOR) gives the intermediate values <code>0x3578b9407d5ea762</code> and <code>0xc8db9a80ceb0c58b</code>, and then the code:</p>
+          <pre><code>code = c136b12dcc52fedf</code></pre>
+          <p>The code is not the flag. Once the check passes, <code>vault</code> decrypts 48 bytes of <code>.rodata</code> into a buffer that <code>/proc/vault</code> prints with <code>"%s\n"</code>.</p>
+          <p>The cipher is AES-256 in CTR mode, with the counter advanced by <code>crypto_inc</code>, and the key is SHA-256 of 16 bytes — the 8 code bytes as typed, then the fingerprint little-endian. The IV is not in <code>.rodata</code> at all. GCC turned the 16-byte <code>memcpy</code> into two <code>movabs</code> immediates in <code>.text</code>, which give <code>9ddb3527d41cec95b5ef767ccbc57086</code> in memory order.</p>
+          <p>The 48 bytes take three blocks of keystream, and the plaintext starts with <code>TUDCTF{</code>.</p>
+        </section>
+
+        <section id="solve">
+          <h2>Step 6 — solve.py</h2>
+          <p>The script needs <code>vault.ko</code> and <code>server-cpuinfo.txt</code>. It rebuilds the fingerprint from the flag names and the microcode line, decodes the three <code>.altinstructions</code> entries through their relocations, reads the replacement constants and the target with capstone, and takes the IV from the first two <code>movabs</code> in <code>.text</code>.</p>
+          <p>Then it inverts the check and decrypts. In case the unnamed bits 6 and 13 are set, it tries all four combinations and keeps the one that decrypts to <code>TUDCTF{</code>. Bit 22 is reserved — it used to be <code>PCOMMIT</code> — and real CPUs report 0, so the script leaves it clear. The last section shows that setting it does not decrypt anyway.</p>
+          <pre><code>import hashlib
+import struct
+import sys
+
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from Crypto.Cipher import AES
+from elftools.elf.elffile import ELFFile
+
+M = (1 &lt;&lt; 64) - 1
+LEAF7_EBX = {
+    'fsgsbase': 0, 'tsc_adjust': 1, 'sgx': 2, 'bmi1': 3, 'hle': 4,
+    'avx2': 5, 'smep': 7, 'bmi2': 8, 'erms': 9, 'invpcid': 10, 'rtm': 11,
+    'cqm': 12, 'mpx': 14, 'rdt_a': 15, 'avx512f': 16, 'avx512dq': 17,
+    'rdseed': 18, 'adx': 19, 'smap': 20, 'avx512ifma': 21,
+    'clflushopt': 23, 'clwb': 24, 'intel_pt': 25, 'avx512pf': 26,
+    'avx512er': 27, 'avx512cd': 28, 'sha_ni': 29, 'avx512bw': 30,
+    'avx512vl': 31,
+}
+
+
+def rol(x, n):
+    return ((x &lt;&lt; n) | (x &gt;&gt; (64 - n))) &amp; M
+
+
+def hwid(cpuinfo):
+    flags, rev = set(), None
+    for line in open(cpuinfo):
+        k, _, v = line.partition(':')
+        k = k.strip()
+        if k == 'flags' and not flags:
+            flags = set(v.split())
+        elif k == 'microcode' and rev is None:
+            rev = int(v, 16)
+    ebx = sum(1 &lt;&lt; b for f, b in LEAF7_EBX.items() if f in flags)
+    return (ebx &lt;&lt; 32) | rev
+
+
+def movabs(data):
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    return [(i.address, int(i.op_str.split(', ')[1], 16))
+            for i in md.disasm(data, 0) if i.mnemonic == 'movabs']
+
+
+def relocs(elf, secname):
+    rela = elf.get_section_by_name('.rela' + secname)
+    symtab = elf.get_section(rela['sh_link'])
+    for r in rela.iter_relocations():
+        sym = symtab.get_symbol(r['r_info_sym'])
+        if not isinstance(sym['st_shndx'], int):
+            continue
+        yield r['r_offset'], elf.get_section(sym['st_shndx']).name, \
+            sym['st_value'] + r['r_addend']
+
+
+vault, cpuinfo = sys.argv[1], sys.argv[2]
+elf = ELFFile(open(vault, 'rb'))
+hw = hwid(cpuinfo)
+
+alt = elf.get_section_by_name('.altinstructions').data()
+altrel = {off: val for off, _, val in relocs(elf, '.altinstructions')}
+sites = [altrel[i] for i in range(0, len(alt), 14)]
+repls = [altrel[i + 4] for i in range(0, len(alt), 14)]
+feats = [struct.unpack_from('&lt;H', alt, i + 8)[0] for i in range(0, len(alt), 14)]
+
+init = elf.get_section_by_name('.init.text').data()
+repl = dict(movabs(elf.get_section_by_name('.altinstr_replacement').data()))
+target = [v for a, v in movabs(init) if a not in sites][0]
+text = elf.get_section_by_name('.text').data()
+iv = struct.pack('&lt;QQ', *[v for _, v in movabs(text)][:2])
+
+rodata = elf.get_section_by_name('.rodata').data()
+blob_off = min(val for _, sec, val in relocs(elf, '.text') if sec == '.rodata')
+blob = rodata[blob_off:]
+
+HIDDEN = (6, 13)
+for bits in range(1 &lt;&lt; len(HIDDEN)):
+    extra = sum(1 &lt;&lt; b for i, b in enumerate(HIDDEN) if bits &gt;&gt; i &amp; 1) &lt;&lt; 32
+    keys = [repl[r] ^ (hw | extra) for r in repls]
+    v = target ^ keys[2]
+    v = rol(v, 7) ^ keys[1]
+    v = rol(v, 17) ^ keys[0]
+    code = v.to_bytes(8, 'big')
+    key = hashlib.sha256(code + struct.pack('&lt;Q', hw | extra)).digest()
+    plain = AES.new(key, AES.MODE_CTR, nonce=b'', initial_value=iv).decrypt(blob)
+    if plain.startswith(b'TUDCTF{'):
+        hw |= extra
+        break
+flag = plain[:plain.index(b'}') + 1].decode()
+
+print('hwid  ', f'{hw:016x}')
+print('feats ', [hex(f) for f in feats])
+print('keys  ', [f'{k:016x}' for k in keys])
+print('target', f'{target:016x}')
+print('code  ', code.hex())
+print('flag  ', flag)</code></pre>
+          <p>capstone, pyelftools and pycryptodome are the only dependencies. Run from the handout's folder:</p>
+          <pre><code>python3 solve.py vault.ko server-cpuinfo.txt</code></pre>
+          <p>Expected output:</p>
+          <pre><code>hwid   001c03a900000001
+feats  ['0x97', '0x97', '0x97']
+keys   ['f4372c4c47456f68', '74873abe61e37491', '506226a659ae35c6']
+target 651a9fe624f092a4
+code   c136b12dcc52fedf
+flag   TUDCTF{...}</code></pre>
+          <p>The <code>keys</code> line shows the effective keys, each replacement constant XORed with the fingerprint.</p>
+        </section>
+
+        <section id="traps">
+          <h2>The code that only works without POPCNT</h2>
+          <p>Testing an answer locally is where this challenge bites. QEMU's default <code>-cpu qemu64</code> model has no <code>POPCNT</code> — in such a VM <code>vault.ko</code> keeps its visible constants. The real code is rejected there, and the decoy code loads.</p>
+          <p>These outcomes come from running the shipped <code>init_module</code> bytes under an emulator, once as they are and once with <code>.altinstr_replacement</code> copied over the three sites:</p>
+          <pre><code>                               code               with POPCNT   without POPCNT
+correct                        c136b12dcc52fedf   loads         -EACCES
+decoys and hwid                217f2e7873e32f1f   -EACCES       loads, /proc/vault is garbage
+real constants, no hwid        6f78b284cd50e2e5   -EACCES       -EACCES
+decoys, no hwid                8f312dd172e13325   -EACCES       -EACCES
+correct, byte-swapped          dffe52cc2db136c1   -EACCES       -EACCES</code></pre>
+          <p>With the decoy code, the box without <code>POPCNT</code> creates <code>/proc/vault</code> and fills it with 48 bytes of garbage — the decryption key depends on the code, and that code is wrong.</p>
+          <p>The three unnamed bits of word 9 do not leave the answer open either. Each possible fingerprint has its own code that passes the check, but only the fingerprint with none of them set decrypts to <code>TUDCTF{</code>:</p>
+          <pre><code>hidden bits   hwid               code               first decrypted block
+none          001c03a900000001   c136b12dcc52fedf   TUDCTF{...
+6             001c03e900000001   81b6b16dcc52fedf   garbage
+13            001c23a900000001   8136912dcc52feff   garbage
+22            005c03a900000001   c176b12dcc52be5f   garbage
+6, 13         001c23e900000001   c1b6916dcc52feff   garbage
+6, 22         005c03e900000001   81f6b16dcc52be5f   garbage
+13, 22        005c23a900000001   8176912dcc52be7f   garbage
+6, 13, 22     005c23e900000001   c1f6916dcc52be7f   garbage</code></pre>
+          <p>The check does not reveal the fingerprint on its own. For a fixed code it does bind it exactly — a change <code>d</code> in the fingerprint changes the output by <code>d ^ ror(d, 7) ^ ror(d, 24)</code>, a linear map of rank 64, so no other fingerprint passes with the same code.</p>
+          <div class="note">
+            The vault's <code>code</code> parameter is registered with permissions 0, so there is no <code>/sys/module/vault/parameters/code</code> to read on the live box, and <code>server-modules-config.txt</code> has no autoload entry or option for either module. The code was never on disk.
+          </div>
+        </section>
+
+      </article>
+
+      <footer class="site-footer">
+        <p>2026 &copy; Alexandru Hossu</p>
+      </footer>
+
+    </div>
+  </body>
+</html>

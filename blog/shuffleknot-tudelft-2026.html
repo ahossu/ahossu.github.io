@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+
+    <title>ShuffleKnot (TU Delft CTF 2026) — Transposition Keyed by an Environment Variable</title>
+    <meta name="description" content="Writeup for ShuffleKnot (TU Delft CTF 2026) — find the SCRAMBLE environment variable the jar reads, recover the stride from its own scrambled output, and undo the 6x6 transpose it applies to 36 bytes">
+    <meta property="og:title" content="ShuffleKnot (TU Delft CTF 2026) — Transposition Keyed by an Environment Variable" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content="article" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+
+    <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/jpeg" href="../avatar.jpg">
+
+    <style>
+      :root {
+        --bg: #121212;
+        --fg: #e0e0e0;
+        --accent: #61dafb;
+        --border: #333;
+        --muted: #a0a0a0;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: 'Work Sans', sans-serif;
+        line-height: 1.6;
+      }
+
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+
+      .wrapper {
+        max-width: 768px;
+        margin: 0 auto;
+        padding: 2rem 1rem 3rem;
+      }
+
+      .site-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 3rem;
+      }
+      .site-title { font-weight: 700; font-size: 1.5rem; color: var(--fg); }
+      .site-logo { height: 48px; width: 48px; border-radius: 50%; object-fit: cover; }
+
+      .post { max-width: 768px; margin: 0 auto; }
+
+      .post-header h1 { margin: 0 0 0.5rem; font-size: 2rem; font-weight: 500; }
+      .post-subtitle { margin: 0 0 0.75rem; opacity: 0.8; font-size: 1rem; }
+      .post-meta {
+        margin: 0 0 1.5rem;
+        font-size: 0.9rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      .post-tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+      .tag {
+        font-size: 0.75rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255,255,255,0.02);
+      }
+
+      .post-toc {
+        margin: 2rem 0;
+        padding: 1rem 1.25rem;
+        border-radius: 0.75rem;
+        border: 1px solid var(--border);
+        background: #181818;
+      }
+      .post-toc-title {
+        margin: 0 0 0.5rem;
+        font-size: 0.95rem;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        opacity: 0.8;
+      }
+      .post-toc ul { margin: 0; padding-left: 1.25rem; font-size: 0.95rem; }
+      .post-toc li { margin: 0.1rem 0; }
+
+      section + section { margin-top: 2rem; }
+      h2 { font-size: 1.4rem; margin-bottom: 0.5rem; font-weight: 500; }
+      h3 { font-size: 1.15rem; margin-bottom: 0.4rem; font-weight: 500; }
+      p { margin: 0 0 0.9rem; }
+      ul, ol { padding-left: 1.25rem; margin-top: 0; margin-bottom: 0.9rem; }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        font-size: 0.9rem;
+        background: rgba(255,255,255,0.04);
+        padding: 0.15rem 0.3rem;
+        border-radius: 0.25rem;
+      }
+
+      pre {
+        margin: 0 0 1.25rem;
+        padding: 0.85rem 1rem;
+        background: #0b0b0b;
+        border-radius: 0.5rem;
+        border: 1px solid #1f1f1f;
+        overflow-x: auto;
+      }
+      pre code { background: transparent; padding: 0; }
+
+      .note {
+        padding: 0.75rem 1rem;
+        border-radius: 0.5rem;
+        border: 1px solid var(--border);
+        background: #181818;
+        font-size: 0.92rem;
+        margin-bottom: 1rem;
+      }
+
+      .back-link { margin: 0 0 2rem; font-size: 0.95rem; }
+
+      .site-footer {
+        border-top: 1px solid var(--border);
+        margin-top: 3rem;
+        padding-top: 1rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .site-footer p { margin: 0; font-size: 0.9rem; opacity: 0.6; }
+    </style>
+  </head>
+  <body>
+    <div class="wrapper">
+
+      <header class="site-header">
+        <a href="/" class="site-title">Alexandru Hossu</a>
+        <img src="../avatar.jpg" alt="Logo" class="site-logo">
+      </header>
+
+      <article class="post">
+        <p class="back-link">← <a href="/blog/">Back to blog</a></p>
+
+        <header class="post-header">
+          <h1>ShuffleKnot (TU Delft CTF 2026) — Transposition Keyed by an Environment Variable</h1>
+          <p class="post-subtitle">
+            A one-class Java tool that prints scrambled text unless an environment variable is set.
+            <code>main</code> reads <code>SCRAMBLE</code> and uses it as the stride of a column-wise
+            shuffle over 36 bytes. The stride is stored nowhere, but the scrambled output gives it away
+            — and the shuffle is a 6x6 transpose that undoes itself.
+          </p>
+          <p class="post-meta">
+            <span>rev • Java</span>
+            <span>TU Delft CTF 2026</span>
+            <span>Challenge by Alexandru Hossu</span>
+          </p>
+          <div class="post-tags">
+            <span class="tag">Java</span>
+            <span class="tag">JVM Bytecode</span>
+            <span class="tag">javap</span>
+            <span class="tag">jadx</span>
+            <span class="tag">Transposition</span>
+          </div>
+        </header>
+
+        <nav class="post-toc">
+          <p class="post-toc-title">On this page</p>
+          <ul>
+            <li><a href="#setup">Challenge setup</a></li>
+            <li><a href="#jar">Step 1 — inside the jar</a></li>
+            <li><a href="#stride">Step 2 — the stride</a></li>
+            <li><a href="#solve">Step 3 — solve.py</a></li>
+            <li><a href="#jadx">A decompiled loop that never ends</a></li>
+          </ul>
+        </nav>
+
+        <section id="setup">
+          <h2>Challenge setup</h2>
+          <p>The handout is <code>ShuffleKnot.jar</code>, 1,238 bytes. In the story, a courier runs it before every meeting and gets a recognition phrase, while his watchers' copy prints scrambled text. He sets something up first.</p>
+          <p>Run it as it is:</p>
+          <pre><code>java -jar ShuffleKnot.jar
+T{&lt;33 chars&gt;}</code></pre>
+          <p>Thirty-six characters, starting with <code>T{</code> and ending with <code>}</code>. That is a <code>TUDCTF{...}</code> flag with its characters out of order.</p>
+          <div class="note">
+            The class targets Java 21 — class file version 65. On Java 8 it fails before <code>main</code> with <code>UnsupportedClassVersionError</code>, since that runtime stops at version 52.0.
+          </div>
+        </section>
+
+        <section id="jar">
+          <h2>Step 1 — inside the jar</h2>
+          <p><code>strings</code> on the jar finds only entry names and compressed noise, because the class is deflated. Unzip it first. Inside are a manifest and <code>ShuffleKnot.class</code>, 1,206 bytes, in the default package — one field, <code>DATA</code>, plus <code>unscramble</code>, <code>main</code>, the static initializer and the default constructor.</p>
+          <p><code>javap -c -p</code> on <code>main</code>:</p>
+          <pre><code>  public static void main(java.lang.String[]);
+    Code:
+       0: ldc           #13                 // String SCRAMBLE
+       2: invokestatic  #15                 // Method java/lang/System.getenv:(Ljava/lang/String;)Ljava/lang/String;
+       5: astore_1
+       6: aload_1
+       7: ifnull        17
+      10: aload_1
+      11: invokestatic  #21                 // Method java/lang/Integer.parseInt:(Ljava/lang/String;)I
+      14: goto          18
+      17: iconst_0
+      18: istore_2
+      19: getstatic     #27                 // Field DATA:[B
+      22: iload_2
+      23: invokestatic  #32                 // Method unscramble:([BI)[B
+      26: astore_3
+      27: getstatic     #36                 // Field java/lang/System.out:Ljava/io/PrintStream;
+      30: new           #40                 // class java/lang/String
+      33: dup
+      34: aload_3
+      35: invokespecial #42                 // Method java/lang/String."&lt;init&gt;":([B)V
+      38: invokevirtual #45                 // Method java/io/PrintStream.println:(Ljava/lang/String;)V
+      41: return</code></pre>
+          <p><code>main</code> reads the environment variable <code>SCRAMBLE</code> and parses it with <code>Integer.parseInt</code>. Unset, the value is 0. The result goes to <code>unscramble</code> together with <code>DATA</code>.</p>
+          <p><code>DATA</code> is filled in the static initializer — each byte is a <code>bipush</code> of its value and a <code>bastore</code>. The flag is never a string in the class, and the constant pool has <code>SCRAMBLE</code> but nothing starting with <code>TUDCTF</code>.</p>
+          <p>The class recompiles byte for byte from its source, so <code>unscramble</code> reads exactly as written:</p>
+          <pre><code>static byte[] unscramble(byte[] data, int scramble) {
+    if (scramble &lt;= 0) return data.clone();
+    byte[] out = new byte[data.length];
+    int idx = 0;
+    for (int j = 0; j &lt; scramble; j++)
+        for (int i = j; i &lt; data.length; i += scramble)
+            out[i] = data[idx++];
+    return out;
+}</code></pre>
+          <p>A stride of 0 or less returns the data untouched. That is the watchers' run.</p>
+          <p>Any positive stride <code>k</code> deals the input out in columns. The first bytes land at <code>0, k, 2k</code> and so on, the next ones at <code>1, k+1, 2k+1</code>, until every position is filled.</p>
+        </section>
+
+        <section id="stride">
+          <h2>Step 2 — the stride</h2>
+          <p>The jar never stores the courier's value, but the naive output is enough. Split it into rows of six and mask every character that is not part of the flag format:</p>
+          <pre><code>T{????
+U?????
+D?????
+C?????
+T?????
+F????}</code></pre>
+          <p>The first column spells the prefix — <code>T</code>, <code>U</code>, <code>D</code>, <code>C</code>, <code>T</code>, <code>F</code> at indices 0, 6, 12, 18, 24 and 30. The stride is 6.</p>
+          <p>With 36 bytes and a stride of 6, the shuffle is a 6x6 transpose: <code>DATA[6r + c] = flag[6c + r]</code>. A transpose is its own inverse. Reading the naive output column by column gives the flag, and so does setting the variable:</p>
+          <pre><code>SCRAMBLE=6 java -jar ShuffleKnot.jar
+TUDCTF{...}</code></pre>
+          <p>No other stride from -5 to 1,000 produces a string that starts with <code>TUDCTF{</code> and ends with <code>}</code>.</p>
+          <p>Guessing by hand has a trap. Strides of 0 and 1, negative ones, and anything from 36 up to 2,147,483,612 print the input unchanged, so most values look like they do nothing at all.</p>
+          <div class="note">
+            In Windows <code>cmd</code>, <code>set SCRAMBLE=6 &amp;&amp; java -jar ShuffleKnot.jar</code> keeps the space before <code>&amp;&amp;</code> in the value. The jar dies with <code>NumberFormatException: For input string: "6 "</code>. <code>set SCRAMBLE=6&amp;&amp; java ...</code> works, and so does <code>$env:SCRAMBLE=6</code> in PowerShell.
+          </div>
+        </section>
+
+        <section id="solve">
+          <h2>Step 3 — solve.py</h2>
+          <p>The solve never reads the bytecode. It runs the jar with every stride from 1 to 99 and stops at the first flag-shaped output:</p>
+          <pre><code>import os
+import subprocess
+import sys
+
+jar = sys.argv[1] if len(sys.argv) &gt; 1 else "chal/ShuffleKnot.jar"
+
+for k in range(1, 100):
+    env = dict(os.environ, SCRAMBLE=str(k))
+    out = subprocess.run(["java", "-jar", jar], env=env, capture_output=True, text=True).stdout.strip()
+    if out.startswith("TUDCTF{") and out.endswith("}"):
+        print(k, out)
+        break</code></pre>
+          <p>It takes the jar's path as its only argument:</p>
+          <pre><code>python3 solve.py ShuffleKnot.jar</code></pre>
+          <p>Expected output:</p>
+          <pre><code>6 TUDCTF{...}</code></pre>
+          <p>The transpose also works on the naive output directly, without the variable:</p>
+          <pre><code>java -jar ShuffleKnot.jar | python3 -c "import sys;d=sys.stdin.read().strip();print(''.join(d[j::6] for j in range(6)))"
+TUDCTF{...}</code></pre>
+        </section>
+
+        <section id="jadx">
+          <h2>A decompiled loop that never ends</h2>
+          <p>jadx is a common first stop for a jar. Version 1.4.6 gets <code>unscramble</code> wrong, and the current 1.5.7 produces the same endless loop. The 1.4.6 output:</p>
+          <pre><code>    static byte[] unscramble(byte[] bArr, int i) {
+        if (i &lt;= 0) {
+            return (byte[]) bArr.clone();
+        }
+        byte[] bArr2 = new byte[bArr.length];
+        int i2 = 0;
+        for (int i3 = 0; i3 &lt; i; i3++) {
+            int i4 = i3;
+            while (true) {
+                int i5 = i4;
+                if (i5 &lt; bArr.length) {
+                    int i6 = i2;
+                    i2++;
+                    bArr2[i5] = bArr[i6];
+                    i4 = i5 + i;
+                }
+            }
+        }
+        return bArr2;
+    }</code></pre>
+          <p>The inner <code>while (true)</code> has no <code>break</code> for the moment <code>i5</code> reaches the end of the array.</p>
+          <p>Copied out and recompiled with <code>javac</code>, the decompiled class runs forever with <code>SCRAMBLE=6</code> — the run was killed after ten seconds. Without the variable it returns at once, because a stride of 0 never enters the loop.</p>
+          <p>The bytecode has the exit jadx lost. In <code>unscramble</code>, <code>25: if_icmpge 64</code> ends the outer loop, and <code>36: if_icmpge 58</code> leaves the inner one once the index reaches <code>arraylength</code>. For a class this small, <code>javap -c</code> is the safer reading.</p>
+        </section>
+
+      </article>
+
+      <footer class="site-footer">
+        <p>2026 &copy; Alexandru Hossu</p>
+      </footer>
+
+    </div>
+  </body>
+</html>

@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en-US">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+
+    <title>PoolKey (TU Delft CTF 2026) — Single-Byte XOR in a Windows Kernel Driver</title>
+    <meta name="description" content="Writeup for PoolKey (TU Delft CTF 2026) — follow DriverEntry from the registry read to the XOR loop, recover the one-byte key from the TUDCTF{ prefix the driver compares against, and decrypt the 25 bytes in .rdata">
+    <meta property="og:title" content="PoolKey (TU Delft CTF 2026) — Single-Byte XOR in a Windows Kernel Driver" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content="article" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+
+    <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/jpeg" href="../avatar.jpg">
+
+    <style>
+      :root {
+        --bg: #121212;
+        --fg: #e0e0e0;
+        --accent: #61dafb;
+        --border: #333;
+        --muted: #a0a0a0;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: 'Work Sans', sans-serif;
+        line-height: 1.6;
+      }
+
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+
+      .wrapper {
+        max-width: 768px;
+        margin: 0 auto;
+        padding: 2rem 1rem 3rem;
+      }
+
+      .site-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 3rem;
+      }
+      .site-title { font-weight: 700; font-size: 1.5rem; color: var(--fg); }
+      .site-logo { height: 48px; width: 48px; border-radius: 50%; object-fit: cover; }
+
+      .post { max-width: 768px; margin: 0 auto; }
+
+      .post-header h1 { margin: 0 0 0.5rem; font-size: 2rem; font-weight: 500; }
+      .post-subtitle { margin: 0 0 0.75rem; opacity: 0.8; font-size: 1rem; }
+      .post-meta {
+        margin: 0 0 1.5rem;
+        font-size: 0.9rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+      .post-tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+      .tag {
+        font-size: 0.75rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255,255,255,0.02);
+      }
+
+      .post-toc {
+        margin: 2rem 0;
+        padding: 1rem 1.25rem;
+        border-radius: 0.75rem;
+        border: 1px solid var(--border);
+        background: #181818;
+      }
+      .post-toc-title {
+        margin: 0 0 0.5rem;
+        font-size: 0.95rem;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        opacity: 0.8;
+      }
+      .post-toc ul { margin: 0; padding-left: 1.25rem; font-size: 0.95rem; }
+      .post-toc li { margin: 0.1rem 0; }
+
+      section + section { margin-top: 2rem; }
+      h2 { font-size: 1.4rem; margin-bottom: 0.5rem; font-weight: 500; }
+      h3 { font-size: 1.15rem; margin-bottom: 0.4rem; font-weight: 500; }
+      p { margin: 0 0 0.9rem; }
+      ul, ol { padding-left: 1.25rem; margin-top: 0; margin-bottom: 0.9rem; }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        font-size: 0.9rem;
+        background: rgba(255,255,255,0.04);
+        padding: 0.15rem 0.3rem;
+        border-radius: 0.25rem;
+      }
+
+      pre {
+        margin: 0 0 1.25rem;
+        padding: 0.85rem 1rem;
+        background: #0b0b0b;
+        border-radius: 0.5rem;
+        border: 1px solid #1f1f1f;
+        overflow-x: auto;
+      }
+      pre code { background: transparent; padding: 0; }
+
+      .note {
+        padding: 0.75rem 1rem;
+        border-radius: 0.5rem;
+        border: 1px solid var(--border);
+        background: #181818;
+        font-size: 0.92rem;
+        margin-bottom: 1rem;
+      }
+
+      .back-link { margin: 0 0 2rem; font-size: 0.95rem; }
+
+      .site-footer {
+        border-top: 1px solid var(--border);
+        margin-top: 3rem;
+        padding-top: 1rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .site-footer p { margin: 0; font-size: 0.9rem; opacity: 0.6; }
+    </style>
+  </head>
+  <body>
+    <div class="wrapper">
+
+      <header class="site-header">
+        <a href="/" class="site-title">Alexandru Hossu</a>
+        <img src="../avatar.jpg" alt="Logo" class="site-logo">
+      </header>
+
+      <article class="post">
+        <p class="back-link">← <a href="/blog/">Back to blog</a></p>
+
+        <header class="post-header">
+          <h1>PoolKey (TU Delft CTF 2026) — Single-Byte XOR in a Windows Kernel Driver</h1>
+          <p class="post-subtitle">
+            A small Windows kernel driver that reads a key from the registry, XORs 25 bytes of
+            <code>.rdata</code> with it into a pool buffer, and prints the result with
+            <code>DbgPrintEx</code> if it starts with <code>TUDCTF{</code>. The registry is gone, but the key
+            is a single byte, and the prefix the driver checks for is also the known plaintext that
+            recovers it.
+          </p>
+          <p class="post-meta">
+            <span>rev • Windows Kernel</span>
+            <span>TU Delft CTF 2026</span>
+            <span>Challenge by Alexandru Hossu</span>
+          </p>
+          <div class="post-tags">
+            <span class="tag">Windows Kernel</span>
+            <span class="tag">Kernel Driver</span>
+            <span class="tag">PE</span>
+            <span class="tag">XOR</span>
+            <span class="tag">Registry</span>
+          </div>
+        </header>
+
+        <nav class="post-toc">
+          <p class="post-toc-title">On this page</p>
+          <ul>
+            <li><a href="#setup">Challenge setup</a></li>
+            <li><a href="#entry">Step 1 — DriverEntry</a></li>
+            <li><a href="#key">Step 2 — the key from the prefix</a></li>
+            <li><a href="#solve">Step 3 — solve.py</a></li>
+            <li><a href="#emulate">Running DriverEntry without Windows</a></li>
+          </ul>
+        </nav>
+
+        <section id="setup">
+          <h2>Challenge setup</h2>
+          <p>The handout is <code>poolkey.sys</code>, a 4,096-byte driver — there is no server. According to the challenge text, the driver reads a key from the registry when it loads, uses it to unlock a message, and prints the message to the kernel debug log if the key is right. The laptop's registry was wiped, so the key is gone.</p>
+          <p>The file is a native PE32+ image (subsystem 1) with no Authenticode signature, no relocations and no exports. Its imports are nine functions from <code>ntoskrnl.exe</code>.</p>
+          <p><code>strings -a</code> already shows most of it:</p>
+          <pre><code>...
+HERE
+...
+HEREH
+TUDCTF{
+PoolKey: key accepted, orders: %s
+PoolKey: wrong key, the orders stay sealed
+...
+DbgPrintEx
+ExAllocatePoolWithTag
+ExFreePoolWithTag
+RtlCompareMemory
+RtlInitUnicodeString
+ZwClose
+ZwOpenKey
+ZwQueryValueKey
+memset
+ntoskrnl.exe</code></pre>
+          <p>Two format strings, one for each outcome, and a bare <code>TUDCTF{</code> next to them. The last cut is two short runs of ciphertext, 8 and 4 characters long — XOR with this key leaves a lot of bytes printable. The earlier cuts are the DOS stub, the section names and opcode noise.</p>
+          <p>The UTF-16 pass, <code>strings -a -el</code>, adds <code>\Registry\Machine\SOFTWARE\TUDCTF</code>. The value name, <code>Key</code>, is only three characters and falls below the default minimum length of four.</p>
+        </section>
+
+        <section id="entry">
+          <h2>Step 1 — DriverEntry</h2>
+          <p>The entry point is RVA <code>0x1001</code>. <code>.pdata</code> describes two functions — a one-byte <code>ret</code> at <code>0x1000</code>, which <code>DriverEntry</code> installs as <code>DriverUnload</code>, and <code>DriverEntry</code> itself. The registry read is inlined into it. The disassembly below is <code>objdump -d -M intel --no-show-raw-insn poolkey.sys</code>.</p>
+          <p>First it allocates <code>0x100</code> bytes of <code>NonPagedPoolNx</code> with the tag <code>0x45524548</code> — in memory the bytes <code>HERE</code>, which explains both <code>HERE</code> and <code>HEREH</code> in <code>strings</code>. Then it builds two <code>UNICODE_STRING</code>s, the key path at <code>0x140002000</code> and <code>Key</code> at <code>0x140002044</code>, and opens and queries the value:</p>
+          <pre><code>   1400010c8:	mov    edx,0x20019
+   1400010cd:	call   QWORD PTR [rip+0x3fd5]        # 0x1400050a8
+   1400010d3:	mov    esi,0x0
+   1400010d8:	test   eax,eax
+   1400010da:	js     0x140001123
+   1400010dc:	lea    rdx,[rsp+0x50]
+   1400010e1:	lea    rax,[rsp+0x34]
+   1400010e6:	mov    QWORD PTR [rsp+0x28],rax
+   1400010eb:	mov    DWORD PTR [rsp+0x20],0x14
+   1400010f3:	lea    r9,[rsp+0x60]
+   1400010f8:	mov    r8d,0x2
+   1400010fe:	mov    rcx,QWORD PTR [rsp+0x38]
+   140001103:	call   QWORD PTR [rip+0x3fa7]        # 0x1400050b0
+   140001109:	test   eax,eax
+   14000110b:	js     0x140001118
+   14000110d:	cmp    DWORD PTR [rsp+0x64],0x4
+   140001112:	je     0x1400011a5</code></pre>
+          <p><code>0x20019</code> is <code>KEY_READ</code>, and <code>2</code> is <code>KeyValuePartialInformation</code> into a 20-byte buffer at <code>rsp+0x60</code>. <code>esi</code>, the key, is zeroed before the status check, so a missing key leaves it at zero.</p>
+          <p>The length check sits out of line. <code>rsp+0x64</code> is the value's type, <code>rsp+0x68</code> its data length and <code>rsp+0x6c</code> its first data byte:</p>
+          <pre><code>   1400011a5:	cmp    DWORD PTR [rsp+0x68],0x4
+   1400011aa:	jne    0x140001118
+   1400011b0:	movzx  esi,BYTE PTR [rsp+0x6c]
+   1400011b5:	jmp    0x140001118</code></pre>
+          <p>Type 4 is <code>REG_DWORD</code>, and the data length has to be 4. <code>movzx esi, BYTE PTR [rsp+0x6c]</code> then keeps only the low byte of the DWORD.</p>
+          <p>The rest is the decrypt, the check and the print:</p>
+          <pre><code>   140001123:	mov    eax,0x0
+   140001128:	lea    rcx,[rip+0xf81]        # 0x1400020b0
+   14000112f:	mov    edx,esi
+   140001131:	xor    dl,BYTE PTR [rcx+rax*1]
+   140001134:	mov    BYTE PTR [rbx+rax*1],dl
+   140001137:	add    rax,0x1
+   14000113b:	cmp    rax,0x19
+   14000113f:	jne    0x14000112f
+   140001141:	mov    r8d,0x7
+   140001147:	lea    rdx,[rip+0xefe]        # 0x14000204c
+   14000114e:	mov    rcx,rbx
+   140001151:	call   QWORD PTR [rip+0x3f39]        # 0x140005090
+   140001157:	cmp    rax,0x7
+   14000115b:	je     0x1400011ba
+   14000115d:	lea    r8,[rip+0xf1c]        # 0x140002080
+   140001164:	mov    edx,0x0
+   140001169:	mov    ecx,0x4d
+   14000116e:	call   QWORD PTR [rip+0x3f04]        # 0x140005078</code></pre>
+          <p>25 bytes at <code>0x1400020b0</code> are XORed with the key into the pool buffer. <code>RtlCompareMemory</code> then compares the first seven with the literal at <code>0x14000204c</code> — the <code>TUDCTF{</code> from <code>strings</code>.</p>
+          <p>A full match jumps to <code>0x1400011ba</code>, which calls <code>DbgPrintEx(77, 0, "PoolKey: key accepted, orders: %s\n", buf)</code>. Anything else prints the "wrong key" line. Both paths zero the buffer and free it before <code>DriverEntry</code> returns.</p>
+        </section>
+
+        <section id="key">
+          <h2>Step 2 — the key from the prefix</h2>
+          <p>The ciphertext sits at file offset <code>0x8b0</code>, <code>.rdata</code> plus <code>0xb0</code>, right after the strings. Below, every byte past the first seven is masked:</p>
+          <pre><code>00000840: 4600 0000 4b00 6500 7900 0000 5455 4443  F...K.e.y...TUDC
+00000850: 5446 7b00 0000 0000 506f 6f6c 4b65 793a  TF{.....PoolKey:
+00000860: 206b 6579 2061 6363 6570 7465 642c 206f   key accepted, o
+00000870: 7264 6572 733a 2025 730a 0000 0000 0000  rders: %s.......
+00000880: 506f 6f6c 4b65 793a 2077 726f 6e67 206b  PoolKey: wrong k
+00000890: 6579 2c20 7468 6520 6f72 6465 7273 2073  ey, the orders s
+000008a0: 7461 7920 7365 616c 6564 0a00 0000 0000  tay sealed......
+000008b0: 6263 7275 6270 4d.. .... .... .... ....  bcrubpM.........
+000008c0: .... .... .... .... ..00 0000 0000 0000  ................</code></pre>
+          <p>The key is one byte, so there are 256 candidates — and the driver hands over the plaintext of the first seven bytes itself. XOR <code>62 63 72 75 62 70 4d</code> with <code>TUDCTF{</code> and every position gives <code>0x36</code>. The last byte XORed with <code>}</code> gives <code>0x36</code> too.</p>
+          <p>In registry terms, the driver wanted a <code>REG_DWORD</code> named <code>Key</code> under <code>HKLM\SOFTWARE\TUDCTF</code> whose low byte is <code>0x36</code>. XORing the 25 bytes with it gives the 25-character flag.</p>
+        </section>
+
+        <section id="solve">
+          <h2>Step 3 — solve.py</h2>
+          <p>The solve tries every non-zero key on the whole file and prints each one that yields a <code>TUDCTF{...}</code> — only <code>0x36</code> does:</p>
+          <pre><code>import sys
+
+data = open(sys.argv[1] if len(sys.argv) &gt; 1 else "chal/poolkey.sys", "rb").read()
+
+for k in range(1, 256):
+    x = bytes(b ^ k for b in data)
+    i = x.find(b"TUDCTF{")
+    if i &gt;= 0:
+        print(hex(k), x[i:x.index(b"}", i) + 1].decode())</code></pre>
+          <p>Expected output:</p>
+          <pre><code>0x36 TUDCTF{...}</code></pre>
+          <div class="note">
+            The loop starts at 1 for a reason — with key 0 the file is unchanged, <code>find</code> hits the plaintext <code>TUDCTF{</code> literal at <code>0x84c</code>, and the only <code>}</code> byte in the file sits earlier, at <code>0x51f</code>. <code>index</code> then raises <code>ValueError: subsection not found</code>. Over all 256 keys, only 0 and <code>0x36</code> produce <code>TUDCTF{</code> anywhere.
+          </div>
+        </section>
+
+        <section id="emulate">
+          <h2>Running DriverEntry without Windows</h2>
+          <p>Loading the driver for real needs a Windows machine with signature enforcement off, admin rights and, for the line that prints the flag, the registry value in place. Speakeasy 1.5.11 runs <code>DriverEntry</code> on its own emulated kernel. These are its <code>DbgPrintEx</code> lines for six registry states:</p>
+          <pre><code>key absent              PoolKey: wrong key, the orders stay sealed
+REG_DWORD 0x36          PoolKey: key accepted, orders: TUDCTF{...}
+REG_DWORD 0x136         PoolKey: key accepted, orders: TUDCTF{...}
+REG_DWORD 0x41          PoolKey: wrong key, the orders stay sealed
+REG_DWORD 0             PoolKey: wrong key, the orders stay sealed
+REG_SZ "6"              PoolKey: wrong key, the orders stay sealed</code></pre>
+          <p><code>0x136</code> works because only the low byte is read. <code>REG_SZ "6"</code> fails even though its data, <code>36 00 00 00</code>, is the same four bytes as <code>REG_DWORD 0x36</code> — the type check rejects it first.</p>
+          <div class="note">
+            Speakeasy has three quirks here. Registry values supplied through its config file crash its <code>ZwQueryValueKey</code> handler, so the value was injected from the harness. A missing key crashes its <code>ZwOpenKey</code> instead of returning a failure status, so for that row the handler was patched to return one. And its <code>RtlCompareMemory</code> returns the wrong count on a mismatch, which does not change the branch here.
+          </div>
+          <p>A pool scan after load finds no plaintext either. Both print paths zero the buffer and free it before <code>DriverEntry</code> returns — a search for the <code>HERE</code> tag, which the driver's name invites, comes back empty.</p>
+        </section>
+
+      </article>
+
+      <footer class="site-footer">
+        <p>2026 &copy; Alexandru Hossu</p>
+      </footer>
+
+    </div>
+  </body>
+</html>
