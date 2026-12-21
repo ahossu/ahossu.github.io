@@ -5,7 +5,7 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
 
     <title>CUTOUT (TU Delft CTF 2026) — Stale Blob Write in a SpiderMonkey Relay</title>
-    <meta name="description" content="Writeup for CUTOUT (TU Delft CTF 2026) — free the buffer Attachment.patch is about to write from inside a getter, turn the stale write into a 4 GiB blob, and send a forged IPC frame from a ROP chain in the sandboxed child to overflow the relay parent's stack">
+    <meta name="description" content="Writeup for CUTOUT (TU Delft CTF 2026) — from inside a getter, free the buffer Attachment.patch is about to write to, turn the stale write into a 4 GiB blob, and send a forged IPC frame from a ROP chain in the sandboxed child to overflow the relay parent's stack">
     <meta property="og:title" content="CUTOUT (TU Delft CTF 2026) — Stale Blob Write in a SpiderMonkey Relay" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:type" content="article" />
@@ -212,12 +212,12 @@ exec socat TCP-LISTEN:1337,reuseaddr,fork EXEC:./siftd</code></pre>
 
         <section id="relay">
           <h2>Step 1 — the relay and its sandbox</h2>
-          <p>socat forks a fresh <code>siftd</code> for every connection, and every <code>RUN</code> forks again:</p>
+          <p>Every connection gets a fresh <code>siftd</code> from socat, and every <code>RUN</code> forks again:</p>
           <pre><code>socat TCP-LISTEN:1337,fork
  `- socat (per connection)
      `- ./siftd        relay parent, fd 0/1 = socat, relaying the player's connection
           `- ./siftd   sandbox child, one per RUN, fd 0-2 = /dev/null, fd 4 = socketpair to the parent</code></pre>
-          <p>The child starts SpiderMonkey with a 64 MiB context, defines <code>log</code>, <code>emit</code>, <code>fetch</code> and an <code>Attachment</code> class, then calls <code>lock_down()</code> and evaluates the filter. The parent arms <code>alarm(20)</code> and reads frames from the socketpair until it closes or a frame is invalid.</p>
+          <p>The child starts SpiderMonkey with a 64 MiB GC heap limit, defines <code>log</code>, <code>emit</code>, <code>fetch</code> and an <code>Attachment</code> class, then calls <code>lock_down()</code> and evaluates the filter. The parent arms <code>alarm(20)</code> and reads frames from the socketpair until it closes or a frame is invalid.</p>
           <p><code>lock_down()</code> installs a seccomp filter with <code>SCMP_ACT_KILL_PROCESS</code> as the default and 29 allowed syscalls:</p>
           <pre><code>read write close mmap mprotect munmap brk rt_sigaction rt_sigprocmask rt_sigreturn
 sched_yield mremap madvise nanosleep getpid exit gettimeofday sigaltstack gettid futex
@@ -331,7 +331,7 @@ function wr(addr, bytes) { aim(addr); T.write(0, bytes); }</code></pre>
 
         <section id="child">
           <h2>Step 4 — leaks and a ROP chain in the child</h2>
-          <p>libc comes from malloc's own bins. <code>B</code> grows to <code>0x900</code> bytes, a <code>0x910</code> chunk too big for tcache. A guard <code>Attachment(0x900)</code> keeps it from merging into the top chunk, and <code>RD</code> grows to 1 KiB.</p>
+          <p>The libc address comes from malloc's own bins. <code>B</code> grows to <code>0x900</code> bytes, a <code>0x910</code> chunk too big for tcache. A guard <code>Attachment(0x900)</code> keeps it from merging into the top chunk, and <code>RD</code> grows to 1 KiB.</p>
           <p>Then <code>B</code> grows again, to <code>0x4000</code>. <code>realloc</code> moves it and frees the <code>0x910</code> chunk into the unsorted bin. The next <code>malloc</code> that walks the unsorted bin sorts the chunk into its large bin, so by the time the filter reads it, its <code>fd</code> points at that bin's head inside <code>main_arena</code> — <code>libc+0x205050</code> in most runs with the handout libc. The exact address does not matter. Rounding down and walking back a page at a time until the first eight bytes read <code>7f 45 4c 46 02 01 01 03</code> gives the libc base.</p>
           <p>The rest follows from libc. <code>environ</code>, at <code>libc+0x20bd58</code>, points at the child's <code>envp</code> on its stack. Past the <code>envp</code> pointer array and its <code>NULL</code> terminator comes the auxiliary vector, and the value of its <code>AT_ENTRY</code> entry minus <code>siftd</code>'s entry point, <code>0x3f70</code>, is the PIE base.</p>
           <p>Below the <code>envp</code> array, the filter searches the stack for <code>pie+0x4388</code>, the return address of <code>call sandbox_main</code> in <code>run_filter</code>. That slot is where the child will return when the filter ends.</p>
@@ -580,9 +580,9 @@ if __name__ == "__main__":
           <p>Expected output:</p>
           <pre><code>TUDCTF{...}</code></pre>
           <p>Locally the same filter succeeded in 91 of 100 runs, at 0.1 to 0.3 seconds each. Every failure was a child crash in an 8-byte read at address 0 or at a page-aligned address, and the only step that makes 8-byte reads at page-aligned addresses is the libc page walk. In those runs the word read from the freed chunk cannot have been a <code>main_arena</code> pointer — the fault addresses point to zero, leftover data, or a heap address.</p>
-          <p>The parent survives a crashed child and prints <code>DONE</code>, but another <code>RUN</code> on the same connection reuses the same layout and can fail the same way, so a new connection is the better retry.</p>
+          <p>The parent survives a crashed child and prints <code>DONE</code>, and another <code>RUN</code> on the same connection usually works — nine of ten such retries got the flag in testing.</p>
           <div class="note">
-            Stage 1 depends on the filter source. The bare trigger, padded with a comment, worked at 300 to 1,000 and 3,700 to 6,800 bytes and failed at 1,100 to 3,600 and 6,900 to 8,000 with <code>stage1 failed len=64</code> — and a variant with a few extra string literals failed at the same size as the working solve. The shipped JavaScript works as it is. Edits may need different padding, and they make the libc page walk crash more often too.
+            Stage 1 depends on the filter source. The bare trigger, padded with a comment, worked at 300 to 1,000 and 3,700 to 6,800 bytes and failed at 1,100 to 3,600 and 6,900 to 8,000 with <code>stage1 failed len=64</code> — and a variant with a few extra string literals failed at the same size as the working solve. The shipped JavaScript works as it is. Edits may need different padding.
           </div>
         </section>
 
@@ -591,9 +591,9 @@ if __name__ == "__main__":
           <p>On the platform, the <code>inject_env</code> setting hands the container its team's flag in the <code>FLAG</code> environment variable, and <code>run.sh</code> writes it into the roster. The first version of <code>run.sh</code> stopped there, without the <code>unset FLAG</code> line.</p>
           <p>The variable stayed exported. <code>exec socat</code> passed it to <code>siftd</code>, and <code>fork</code> passed it to every sandbox child, into the child's own <code>envp</code>. The exploit above already reads <code>environ</code> to find the auxiliary vector, so the flag was one string scan and one <code>emit()</code> away, with no forged frame and no escape from the sandbox.</p>
           <p>That was caught before release, by reading <code>/proc/&lt;child&gt;/environ</code> in a freshly built image, and fixed with the <code>unset FLAG</code> line. The exploit, cut right after the <code>environ</code> read and turned into an environment scan, shows the difference. Against an image with the first <code>run.sh</code> it finds <code>FLAG</code> as the sixth of 13 variables, and against the fixed one it goes through all 12 and finds nothing.</p>
-          <p>Five runs each, same result every time. The played version had the fix.</p>
+          <p>Five runs against each image gave the same result every time. The played version had the fix.</p>
           <div class="note">
-            Two loose ends remain in the played version. <code>seccomp_load</code> applies the filter to the calling thread only, and the eight <code>JS Helper</code> threads that SpiderMonkey starts before <code>lock_down()</code> never get the relay's filter — locally they carry only Docker's default profile. Whether code can be run on one of them to open the roster directly was not tested. And the 20-second kill only applies while the connection stays open. A client that disconnects during <code>RUN</code> leaves the child running.
+            Two loose ends remain in the played version. <code>seccomp_load</code> applies the filter to the calling thread only, and the <code>JS Helper</code> threads (eight on the test host) that SpiderMonkey starts before <code>lock_down()</code> never get the relay's filter — locally they carry only Docker's default profile. Whether code can be run on one of them to open the roster directly was not tested. And the 20-second kill only applies while the connection stays open. A client that disconnects during <code>RUN</code> leaves the child running.
           </div>
         </section>
 

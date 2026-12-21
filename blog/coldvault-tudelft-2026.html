@@ -201,7 +201,7 @@ build/coldvault.patch         2,200 B
 build/kernel.fragment           899 B
 fs/                         2.1 MB   initramfs root</code></pre>
           <p><code>run.sh</code> is the container's entry point, and it does four things: it picks a random 32-hex-digit CHAP password on every start (unless <code>CHAP_PASS</code> is set) and writes it into <code>fs/etc/lio.sh</code>, writes the flag to sector 0 of a 32 MiB image, packs <code>fs/</code> into an initramfs, and runs QEMU in a loop.</p>
-          <p>The guest gets <code>-cpu qemu64,+smep,+smap</code> and <code>kaslr pti=on oops=panic panic=-1</code>, under TCG — there is no KVM.</p>
+          <p>QEMU runs the guest with <code>-cpu qemu64,+smep,+smap</code> and the kernel command line <code>kaslr pti=on oops=panic panic=-1</code>, under TCG — there is no KVM.</p>
           <p>Inside the guest no shell or userland service is reachable from the network. <code>/etc/lio.sh</code> configures the in-kernel LIO target through configfs and prints <code>[LIO] READY</code> a few seconds after the container starts — how long that takes under TCG depends on the host.</p>
         </section>
 
@@ -221,7 +221,7 @@ failed: CHAP response: status class 0x02 detail 0x01</code></pre>
           <p>The bug lives in <code>chap_server_compute_hash()</code>, in <code>drivers/target/iscsi/iscsi_target_auth.c</code>. <code>CHAP_R</code> arrives with a <code>0x</code> prefix for hex or <code>0b</code> for base64, and the base64 branch hands it to <code>chap_base64_decode()</code>, which writes output bytes with no bound on the destination (CVE-2026-63886).</p>
           <p><code>extract_param()</code> accepts up to 127 characters after the prefix. At 127 characters that is 762 bits, or 95 output bytes — and the destination holds one digest, 16 bytes for MD5.</p>
           <p>Vanilla 6.6.142 has that bug and no fix. The upstream patch, which ignores trailing <code>=</code> when it measures the response and rejects anything longer than the digest needs, was merged for 7.1-rc6 and reached the 6.6 branch in 6.6.143. Unpatched, the bug is a heap overflow and not a way in, because three things stand in the way.</p>
-          <p>The response gets its own <code>kzalloc(digest_size)</code>, it is decoded before the server digest is computed, and a decode of the wrong length is rejected:</p>
+          <p>The response gets its own <code>kzalloc(digest_size)</code>, it is decoded before the server digest is computed, and a decode of the wrong length is rejected. These are the lines the challenge patch removes:</p>
           <pre><code>-       case BASE64:
 -               if (chap_base64_decode(client_digest, chap_r, strlen(chap_r)) !=
 -                   chap-&gt;digest_size) {
@@ -233,7 +233,7 @@ failed: CHAP response: status class 0x02 detail 0x01</code></pre>
 -               pr_err("Could not find CHAP_R\n");
 -               goto out;
 -       }</code></pre>
-          <p>A long response fails that check, and the function returns before the server digest is even computed. A response of the right length is compared with a server digest computed afterwards, in a separate allocation. The overflow corrupts whatever follows the client digest, and the login still fails.</p>
+          <p>A long response overflows into whatever follows the client digest, fails that check, and the function returns before the server digest is computed. A response of the right length is compared with a server digest computed afterwards, in a separate allocation.</p>
           <p><code>build/coldvault.patch</code> removes all three obstacles. Both digests now come from one allocation, eight digests long, with the server digest right behind the client digest:</p>
           <pre><code>-       client_digest = kzalloc(chap-&gt;digest_size, GFP_KERNEL);
 +       client_digest = kzalloc(chap-&gt;digest_size * 8, GFP_KERNEL);

@@ -203,7 +203,7 @@
 }</code></pre>
           <p>An unset <code>SCRAMBLE</code> counts as 0.</p>
           <p><code>DATA</code> is a 36-byte array, filled in the static initializer one element at a time, each with its own <code>bipush</code> of the value and <code>bastore</code>, which jadx folds back into an array literal. The flag is never a string in the class, and the constant pool has <code>SCRAMBLE</code> but nothing starting with <code>TUDCTF</code>.</p>
-          <p>jadx 1.4.6 and 1.5.7 both turn <code>unscramble</code> into a loop that never ends (last section). <code>javap -c</code> shows the exit jadx drops — <code>36: if_icmpge 58</code> leaves the inner loop once the index reaches the array length — and with it the method reads as the challenge source does. That source recompiles with javac 21 to a byte-identical class:</p>
+          <p>jadx 1.4.6 and 1.5.7 both turn <code>unscramble</code> into a loop that never ends (last section). <code>javap -c</code> shows the exit jadx drops — <code>36: if_icmpge 58</code> leaves the inner loop once the index reaches the array length — and with that exit put back, the method reads as the challenge source does. That source recompiles with javac 21 to a byte-identical class:</p>
           <pre><code>static byte[] unscramble(byte[] data, int scramble) {
     if (scramble &lt;= 0) return data.clone();
     byte[] out = new byte[data.length];
@@ -230,7 +230,7 @@ F????}</code></pre>
           <p>With 36 bytes and a stride of 6, the shuffle is a 6x6 transpose: <code>DATA[6r + c] = flag[6c + r]</code>. A transpose is its own inverse. Reading the naive output column by column gives the flag, and so does <code>SCRAMBLE=6 java -jar ShuffleKnot.jar</code>:</p>
           <pre><code>TUDCTF{...}</code></pre>
           <p>No other stride from -5 to 1,000 produces a string that starts with <code>TUDCTF{</code> and ends with <code>}</code>.</p>
-          <p>Guessing by hand has a trap. Strides of 0 and 1, negative ones, and anything from 36 up to 2,147,483,612 print the input unchanged, so most values look like they do nothing at all. From 2,147,483,613 up to 2,147,483,647 the index overflows and throws <code>ArrayIndexOutOfBoundsException</code>, and anything beyond that fails in <code>Integer.parseInt</code> with <code>NumberFormatException</code>.</p>
+          <p>Guessing by hand has a trap. Strides of 0 and 1, negative ones, and anything from 36 up to 2,147,483,612 print the input unchanged, so most values look like they do nothing at all. From 2,147,483,613 up to 2,147,483,647, <code>i += scramble</code> overflows to a negative index, the inner loop keeps going, and the next array access throws <code>ArrayIndexOutOfBoundsException</code>. Anything beyond that fails in <code>Integer.parseInt</code> with <code>NumberFormatException</code>.</p>
           <div class="note">
             In Windows <code>cmd</code>, <code>set SCRAMBLE=6 &amp;&amp; java -jar ShuffleKnot.jar</code> keeps the space before <code>&amp;&amp;</code> in the value. The jar dies with <code>NumberFormatException: For input string: "6 "</code>. <code>set SCRAMBLE=6&amp;&amp; java ...</code> works, and so does <code>$env:SCRAMBLE=6</code> in PowerShell.
           </div>
@@ -263,26 +263,26 @@ TUDCTF{...}</code></pre>
         <section id="jadx">
           <h2>A decompiled loop that never ends</h2>
           <p>The jadx 1.4.6 output of <code>unscramble</code> (1.5.7 prints the same loop):</p>
-          <pre><code>    static byte[] unscramble(byte[] bArr, int i) {
-        if (i &lt;= 0) {
-            return (byte[]) bArr.clone();
-        }
-        byte[] bArr2 = new byte[bArr.length];
-        int i2 = 0;
-        for (int i3 = 0; i3 &lt; i; i3++) {
-            int i4 = i3;
-            while (true) {
-                int i5 = i4;
-                if (i5 &lt; bArr.length) {
-                    int i6 = i2;
-                    i2++;
-                    bArr2[i5] = bArr[i6];
-                    i4 = i5 + i;
-                }
+          <pre><code>static byte[] unscramble(byte[] bArr, int i) {
+    if (i &lt;= 0) {
+        return (byte[]) bArr.clone();
+    }
+    byte[] bArr2 = new byte[bArr.length];
+    int i2 = 0;
+    for (int i3 = 0; i3 &lt; i; i3++) {
+        int i4 = i3;
+        while (true) {
+            int i5 = i4;
+            if (i5 &lt; bArr.length) {
+                int i6 = i2;
+                i2++;
+                bArr2[i5] = bArr[i6];
+                i4 = i5 + i;
             }
         }
-        return bArr2;
-    }</code></pre>
+    }
+    return bArr2;
+}</code></pre>
           <p>The inner <code>while (true)</code> has no <code>break</code> for the moment <code>i5</code> reaches the end of the array.</p>
           <p>Copied out and recompiled with <code>javac</code>, the decompiled class never finishes with <code>SCRAMBLE=6</code> — the run was killed after ten seconds. Without the variable it returns at once, because a stride of 0 never enters the loop.</p>
           <p>jadx kept the outer exit — <code>25: if_icmpge 64</code>, its <code>i3 &lt; i</code> — and lost only the inner one, the <code>36: if_icmpge 58</code> from Step 1.</p>

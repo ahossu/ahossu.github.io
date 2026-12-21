@@ -231,7 +231,7 @@ v14[0] = v3 &gt;&gt; 32;
 v4 = key_create_or_update(qword_B00 | 1, "user", "vault.hwid", v14, 8, 184614912, 2);</code></pre>
           <p>Ubuntu's generic kernel is built with <code>CONFIG_PARAVIRT_XXL</code>. With it, <code>cpuid</code>, <code>rdmsr</code> and <code>wrmsr</code> in a module compile into calls through <code>pv_ops.cpu</code>, a <code>struct pv_cpu_ops</code> defined in <code>arch/x86/include/asm/paravirt_types.h</code>.</p>
           <p>Without kernel types, Hex-Rays treats <code>pv_ops</code> as an array of 8-byte pointers, so an index times 8 is the offset into the struct. In the 6.8 layout with Ubuntu's config, where <code>CONFIG_X86_IOPL_IOPERM</code> adds two slots before <code>wbinvd</code>, <code>pv_ops[22]</code> at <code>+0xb0</code> is <code>cpuid</code>, <code>pv_ops[23]</code> at <code>+0xb8</code> is <code>read_msr</code>, and <code>pv_ops[26]</code> at <code>+0xd0</code> is <code>write_msr_safe</code>. 139 is <code>0x8b</code>.</p>
-          <p>So the sequence is <code>wrmsrl_safe(0x8b, 0)</code>, <code>cpuid(1)</code>, <code>rdmsrl(0x8b)</code>, <code>cpuid(7, 0)</code>. MSR <code>0x8b</code> is <code>IA32_UCODE_REV</code>, and the first three steps are what the kernel's own <code>intel_get_microcode_revision()</code> does, with <code>native_wrmsrl()</code>, <code>native_cpuid_eax()</code> and <code>native_rdmsr()</code> instead of <code>pv_ops</code>. It keeps the MSR's upper 32 bits, which <code>/proc/cpuinfo</code> prints as <code>microcode</code>.</p>
+          <p>So the sequence is <code>wrmsrl_safe(0x8b, 0)</code>, <code>cpuid(1)</code>, <code>rdmsrl(0x8b)</code>, <code>cpuid(7, 0)</code>. MSR <code>0x8b</code> is <code>IA32_UCODE_REV</code>, and the first three steps are what the kernel's own <code>intel_get_microcode_revision()</code> does, with <code>native_wrmsrl()</code>, <code>native_cpuid_eax()</code> and <code>native_rdmsr()</code> instead of <code>pv_ops</code>. Both keep the MSR's upper 32 bits, which <code>/proc/cpuinfo</code> prints as <code>microcode</code>.</p>
           <p>The last three lines before <code>key_create_or_update</code> pack the result. The MSR value goes into the low half of a 128-bit integer and <code>v7</code>, the EBX of leaf 7, into the high half. A shift right by 32 keeps the middle:</p>
           <pre><code>hwid = CPUID.(EAX=7, ECX=0).EBX &lt;&lt; 32 | (MSR 0x8b &gt;&gt; 32)</code></pre>
           <p>The low half is the microcode revision and the high half is the leaf 7 feature word. <code>key_create_or_update</code> stores the 8 bytes little-endian as <code>vault.hwid</code>, with permissions <code>0x0b010000</code>, which is 184614912.</p>
@@ -253,7 +253,7 @@ flags		: fpu de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clf
 
         <section id="vault">
           <h2>Step 3 — the check in vault.ko</h2>
-          <p><code>vault</code>'s <code>init_module</code> wants exactly 16 hex characters in <code>code</code>, turns them into 8 bytes with <code>hex2bin</code>, asks <code>sentinel_get_key</code> for the fingerprint, and fails with <code>-ENOKEY</code> when there is none. Then it runs the check, inlined:</p>
+          <p><code>vault</code>'s <code>init_module</code> wants exactly 16 hex characters in <code>code</code>, turns them into 8 bytes with <code>hex2bin</code>, asks <code>sentinel_get_key</code> for the fingerprint, and fails with <code>-ENOKEY</code> when it returns 0 — no key, or a zero fingerprint. Then it runs the check, inlined:</p>
           <pre><code>key = sentinel_get_key();
 if ( key != 0 )
 {
@@ -324,7 +324,7 @@ K3 = 0x507e250f59ae35c7 ^ hw = 0x506226a659ae35c6</code></pre>
         <section id="solve">
           <h2>Step 6 — solve.py</h2>
           <p>The script needs <code>vault.ko</code> and <code>server-cpuinfo.txt</code>. It rebuilds the fingerprint from the CPU flag names and the microcode line, and decodes the three <code>.altinstructions</code> entries through their relocations. Then it reads the replacement constants and the target with capstone, and takes the IV from the first two <code>movabs</code> in <code>.text</code>.</p>
-          <p>Then it inverts the check and decrypts. In case the unnamed bits 6 and 13 are set, it tries all four combinations and keeps the one that decrypts to <code>TUDCTF{</code>. Bit 22 is reserved — it was <code>PCOMMIT</code>, which Intel withdrew — and hardware reports 0, though QEMU can still expose it. The script leaves it clear, and the last section shows that setting it does not decrypt anyway.</p>
+          <p>It inverts the check and decrypts. In case the unnamed bits 6 and 13 are set, it tries all four combinations and keeps the one that decrypts to <code>TUDCTF{</code>. Bit 22 is reserved — it was <code>PCOMMIT</code>, which Intel withdrew — and real hardware reports 0. The script leaves it clear, and the last section shows that setting it does not decrypt anyway.</p>
           <pre><code>import hashlib
 import struct
 import sys
@@ -453,7 +453,7 @@ none          001c03a900000001   c136b12dcc52fedf   TUDCTF{...
 6, 22         005c03e900000001   81f6b16dcc52be5f   garbage
 13, 22        005c23a900000001   8176912dcc52be7f   garbage
 6, 13, 22     005c23e900000001   c1f6916dcc52be7f   garbage</code></pre>
-          <p>The check does not reveal the fingerprint on its own. For a fixed code it does bind it exactly. A change <code>d</code> in the fingerprint changes the output by <code>d ^ ror(d, 7) ^ ror(d, 24)</code>, a linear map of rank 64 — no other fingerprint passes with the same code.</p>
+          <p>The check does not reveal the fingerprint on its own. For a fixed code, though, the check pins the fingerprint down exactly. A change <code>d</code> in the fingerprint changes the output by <code>d ^ ror(d, 7) ^ ror(d, 24)</code>, a linear map of rank 64 — no other fingerprint passes with the same code.</p>
           <div class="note">
             The vault's <code>code</code> parameter is registered with permissions 0, so there is no <code>/sys/module/vault/parameters/code</code> to read on the live box, and <code>server-modules-config.txt</code> has no autoload entry or option for either module. Nothing in the captured config holds the code.
           </div>

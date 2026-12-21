@@ -5,7 +5,7 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
 
     <title>LINESIGIL (UNBR Brancusi 2026) — Round Keys in the DEX Line Number Table</title>
-    <meta name="description" content="Writeup for LINESIGIL (UNBR Brancusi 2026) — recover the line numbers of ten identical calls from the DEX, pull the salt and target out of a custom APK Signing Block pair, and derive the round keys from the v2 signing digest to decrypt the hashed block">
+    <meta name="description" content="Writeup for LINESIGIL (UNBR Brancusi 2026) — recover the line numbers of ten identical calls from the DEX, pull the salt and target out of a custom APK Signing Block pair, and derive the keystream from the v2 digest and the salt to decrypt the hashed block">
     <meta property="og:title" content="LINESIGIL (UNBR Brancusi 2026) — Round Keys in the DEX Line Number Table" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:type" content="article" />
@@ -153,7 +153,7 @@
           <h1>LINESIGIL (UNBR Brancusi 2026) — Round Keys in the DEX Line Number Table</h1>
           <p class="post-subtitle">
             An unlock screen with one text field. The code it accepts is the SHA-256 of a 16-byte block the
-            app decrypts out of its own APK. The decryption needs two things jadx's decompiled code does not
+            app decrypts out of its own APK. The decryption needs two things jadx's default output does not
             show — the line numbers of ten identical method calls, which feed the round keys, and the APK
             Signing Block, whose v2 digest seeds the keystream and whose custom pair holds a salt and the
             encrypted target.
@@ -246,11 +246,12 @@ private static byte[] expandKey(int i) {
     }
     return bArr2;
 }</code></pre>
-          <p>Each byte of the key word is XORed with a fixed constant per position — <code>(i2 * 158 + i2 / 4) &amp; 255</code>, where <code>i2</code> is the byte position and 158 is <code>0x9E</code>.</p>
+          <p>Byte <code>i2</code> of the expanded key is byte <code>i2 % 4</code> of the key word XORed with <code>(i2 * 158 + i2 / 4) &amp; 255</code>, where 158 is <code>0x9E</code>.</p>
           <p>The forward <code>subBytes</code>, <code>permute</code> and <code>mixColumns</code> are in the DEX too, and nothing calls them. The 16-byte ciphertext, the target, was encrypted at build time, so the app only ever decrypts.</p>
           <p>The tables can be copied out of jadx, with two catches. <code>SBOX</code> and <code>INV_SBOX</code> are <code>byte[]</code>, so jadx prints every value above 127 as a negative number — 146 shows up as <code>-110</code>.</p>
           <p>And jadx replaces literals that match a constant field of the class with that field's name, which gives:</p>
           <pre><code>private static final int[] PERM = {14, 6, 5, 11, 9, 1, ROUNDS, 13, 3, 2, 12, 8, 0, 7, 15, 4};
+...
 private static final int[] INV_PERM = {12, 5, 9, 8, 15, 2, 1, 13, 11, 4, 6, 3, ROUNDS, 7, 0, 14};</code></pre>
           <p><code>ROUNDS</code> is 10. The <code>(byte) (i &gt;&gt;&gt; BLOCK_SIZE)</code> in <code>expandKey</code> is the same substitution, a shift by 16 that has nothing to do with the block size. <code>--no-replace-consts</code> turns it off.</p>
         </section>
@@ -317,7 +318,7 @@ private static final int[] INV_PERM = {12, 5, 9, 8, 15, 2, 1, 13, 11, 4, 6, 3, R
 /* 1761 */                  return 0;
                     }
                 }</code></pre>
-          <p>A ten-case switch whose last line is 1761. <code>RoundTable.java</code> was padded with blank lines to put each call on a chosen line, and the <code>return 0</code> after the switch landed at the end.</p>
+          <p>A ten-case switch whose last line is 1761. In the challenge source, <code>RoundTable.java</code> was padded with blank lines to put each call on a chosen line, and the <code>return 0</code> after the switch landed at the end.</p>
           <p>The smali has the same numbers as <code>.line</code> directives, but the case bodies sit in the bytecode in reverse — the first one in the file is case 9. The top of <code>key</code> in baksmali 2.5.2 output (<code>baksmali disassemble classes.dex -o smali_out</code>):</p>
           <pre><code>.method static key(I)I
     .registers 1
@@ -399,11 +400,11 @@ private static final int[] INV_PERM = {12, 5, 9, 8, 15, 2, 1, 13, 11, 4, 6, 3, R
 00004030  00 00 00 00 00 00 08 00  00 00 21 00 82 24 02 73  |..........!..$.s|
 00004040</code></pre>
           <p>At <code>0x3fe8</code> the pair length, <code>0x24</code>, covers the 4-byte ID and 32 bytes of value. IDs are stored little-endian, so <code>0x4C53444B</code> reads <code>KDSL</code> on disk.</p>
-          <p>After the value come the block size again (<code>0x1024</code>), the magic, and <code>PK 01 02</code> — the start of the central directory. Salt and target are the 32 bytes after <code>KDSL</code>, 16 each. <code>strings -a -t d quietvault.apk | grep -E "KDSL|APK Sig Block"</code> picks up the ID, joined to the first salt byte, <code>j</code> for <code>0x6a</code>:</p>
+          <p>After the value come the block size (<code>0x1024</code>, the same value the block starts with), the magic, and <code>PK 01 02</code> — the start of the central directory. Salt and target are the 32 bytes after <code>KDSL</code>, 16 each. <code>strings -a -t d quietvault.apk | grep -E "KDSL|APK Sig Block"</code> picks up the ID, joined to the first salt byte, <code>j</code> for <code>0x6a</code>:</p>
           <pre><code>  16368 KDSLj
   16412 APK Sig Block 42PK</code></pre>
           <p>The extra pair does not break the signatures. The v2 and v3 schemes sign the ZIP entries, the central directory and the EOCD, plus the signed data inside their own pairs — not the signing block as a whole, so other pairs in it are not covered.</p>
-          <p>They also hash the EOCD as if its central directory offset pointed at the start of the block, so a pair added after signing leaves both valid. Verifiers skip IDs they do not know, and <code>apksigner verify -v quietvault.apk</code>, from build-tools 37.0.0, passes:</p>
+          <p>Both schemes also hash the EOCD as if its central directory offset pointed at the start of the block, so a pair added after signing leaves both valid. Verifiers skip IDs they do not know, and <code>apksigner verify -v quietvault.apk</code>, from build-tools 37.0.0, passes:</p>
           <pre><code>Verifies
 Verified using v1 scheme (JAR signing): false
 Verified using v2 scheme (APK Signature Scheme v2): true
@@ -420,7 +421,7 @@ Number of signers: 1</code></pre>
           <p>The six 32-bit fields it ignores are the length prefixes of the signer list, the signer, the signed data, the digest list and the first digest record — and that record's algorithm ID.</p>
           <p>The algorithm is <code>0x0103</code>, RSASSA-PKCS1-v1_5 with SHA2-256, so the digest is 32 bytes — the v2 content digest, which is not a SHA-256 of the file.</p>
           <p>The signed sections are cut into 1 MiB chunks, every chunk is hashed with a prefix, and the chunk hashes are hashed together with a prefix of their own. Reading the stored value is simpler than recomputing it, and a recomputation per the scheme gives the same digest (<code>e5a6a6b1...</code>).</p>
-          <p><code>deriveKeystream</code> hashes digest, salt and a one-byte counter, starting from 0, until it has at least 40 bytes (two SHA-256 outputs), and reads ten big-endian words. Round key <code>i</code> is <code>LINES[i] ^ ks[i]</code>.</p>
+          <p><code>deriveKeystream</code> hashes digest, salt and a one-byte counter, starting from 0, until it has at least 40 bytes (two SHA-256 outputs), and reads ten big-endian words. Round key <code>i</code> is <code>LINES[i] ^ keystream[i]</code>.</p>
           <p>Every line number is below 2,048, so it only touches the low 11 bits of its round key, and the rest comes from the hash. Ten of them still add up to 110 bits, far too many to guess.</p>
           <p>The digest also binds the keys to the APK. A patched build has to be signed again, which stores a new digest and with it a new keystream. apksigner also rebuilds the signing block without the <code>0x4C53444B</code> pair, so <code>verifyFlag</code> returns false before it decrypts anything — any patched build has to carry the original digest, salt and target, or read them from an untouched copy of the APK.</p>
         </section>

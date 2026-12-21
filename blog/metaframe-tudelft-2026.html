@@ -153,10 +153,10 @@
           <h1>METAFRAME (TU Delft CTF 2026) — Coroutine Line Numbers as an AES Key</h1>
           <p class="post-subtitle">
             A release build of a Kotlin notes app with one encrypted payload inside. The AES key is the
-            hash of sixteen source line numbers, which the app collects at runtime from stack trace
-            elements of its own coroutine. Those numbers live in <code>@DebugMetadata</code>. R8 kept the annotation but
-            renamed the field the Kotlin runtime needs to index it, so the shipped app decrypts garbage
-            and the key has to be rebuilt from the bytecode.
+            first half of a SHA-256 over sixteen source line numbers, which the app collects at runtime
+            from stack trace elements of its own coroutine. Those numbers live in <code>@DebugMetadata</code>.
+            R8 kept the annotation but renamed the <code>label</code> field the stdlib needs to index its
+            line array, so the shipped app decrypts garbage and the key has to be rebuilt from the bytecode.
           </p>
           <p class="post-meta">
             <span>rev • Android • Kotlin</span>
@@ -193,7 +193,7 @@
 
         <section id="decrypt">
           <h2>Step 1 — the decrypt path</h2>
-          <p>The button starts a coroutine that switches to <code>Dispatchers.IO</code> and calls <code>Y.c.a</code>, then a decrypt that R8 inlined into the body of the <code>withContext</code> block. <code>Y.c.a</code> is R8's name for <code>SyncManager.processSession</code>, which <code>@DebugMetadata</code> on <code>Y.b</code> still spells out. jadx 1.5.7 renders the end of that <code>withContext</code> block like this:</p>
+          <p>The button starts a coroutine that switches to <code>Dispatchers.IO</code> and calls <code>Y.c.a</code> and then runs the decrypt code, which R8 inlined into the body of the <code>withContext</code> block. <code>Y.c.a</code> is R8's name for <code>SyncManager.processSession</code>, which <code>@DebugMetadata</code> on <code>Y.b</code> still spells out. jadx 1.5.7 renders the end of that <code>withContext</code> block like this:</p>
           <pre><code>    byte[] bArrDigest = MessageDigest.getInstance("SHA-256").digest(bArr);
     g.d(bArrDigest, "digest(...)");
     byte[] bArrCopyOf = Arrays.copyOf(bArrDigest, 16);
@@ -220,7 +220,7 @@
 
         <section id="metadata">
           <h2>Step 2 — line numbers from @DebugMetadata</h2>
-          <p>A Kotlin continuation has no real stack frame to ask. <code>s()</code> is <code>BaseContinuationImpl.getStackTraceElement</code>, inherited from the stdlib, and it builds the element from an annotation the compiler attaches to every continuation class. On <code>Y.b</code>, dexdump shows it in full:</p>
+          <p>A Kotlin continuation has no real stack frame to ask. <code>s()</code> is <code>BaseContinuationImpl.getStackTraceElement</code>, inherited from the stdlib — jadx shows <code>d0.a.s</code> calling <code>getDeclaredField("label")</code>, which gives it away. The method builds the element from an annotation the compiler attaches to every continuation class. On <code>Y.b</code>, dexdump shows it in full:</p>
           <pre><code>Class #305 annotations:
 Annotations on class
   VISIBILITY_RUNTIME Lkotlin/coroutines/jvm/internal/DebugMetadata; c="com.notesync.app.SyncManager" f="SyncManager.kt" i={ 0 1 2 3 4 5 6 7 } l={ 20 24 29 32 37 40 45 50 } m="processSession" n={ "this" "this" "this" "this" "this" "this" "this" "this" } s={ "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" "L$0" }</code></pre>
@@ -252,7 +252,7 @@ public final java.lang.Object a(d0.c r12) {
     */
     throw new UnsupportedOperationException("Method not decompiled: Y.c.a(d0.c):java.lang.Object");
 }</code></pre>
-          <p>jadx 1.4.6 fails on the same method with <code>Code decompiled incorrectly</code>. IDA 9.5 does better. It lists the method as <code>c.a@LL_1</code>, and its Dalvik decompiler turns it into a <code>switch</code> on the current plan value, where every case stores its label into <code>Y.b.k</code> (the renamed <code>label</code>) right before the call. The spill stores repeat in every case and are cut here:</p>
+          <p>jadx 1.4.6 fails on the same method with <code>Code decompiled incorrectly</code>. IDA 9.5 does better. It lists the method as <code>c.a@LL_1</code>, and its Dalvik decompiler turns it into a <code>switch</code> on the current plan value, where every case stores its label into <code>Y.b.k</code> (the renamed <code>label</code>, which jadx shows as <code>f537k</code>) right before the call. The spill stores repeat in every case and are cut here:</p>
           <pre><code>v11 = a[f];
 if ( v11 != 0 )
 {
@@ -288,8 +288,8 @@ else
   i = d.b("init", v2);
   ...
 }</code></pre>
-          <p><code>v2</code> is the <code>Y.b</code> continuation, <code>d</code> the <code>Y.c</code> instance — so <code>d.b</code> is <code>Y.c.b</code> from Step 1 — <code>a</code> the plan and <code>f</code> the index into it. <code>v5</code> is the <code>COROUTINE_SUSPENDED</code> marker a suspended call returns.</p>
-          <p>Plan value 0 takes the <code>else</code> branch, and 4 falls into <code>default</code>. Reading all eight cases gives the table:</p>
+          <p><code>v2</code> is the <code>Y.b</code> continuation and <code>d</code> the <code>Y.c</code> instance (so <code>d.b</code> is <code>Y.c.b</code> from Step 1); <code>a</code> is the plan and <code>f</code> the index into it. <code>v5</code> is the <code>COROUTINE_SUSPENDED</code> marker a suspended call returns.</p>
+          <p>Plan value 0 takes the <code>else</code> branch, and 4 falls into <code>default</code>. Reading all eight branches gives the table:</p>
           <pre><code>plan value   branch   label   l[label-1]
 0            init     2       24
 1            auth     4       32
@@ -479,7 +479,7 @@ def main(apk):
 
 if __name__ == '__main__':
     main(sys.argv[1] if len(sys.argv) &gt; 1 else 'chal/notesync.apk')</code></pre>
-          <p>It takes the APK's path as its only argument:</p>
+          <p>It takes the APK's path as an optional argument:</p>
           <pre><code>python3 solve.py notesync.apk</code></pre>
           <p>Expected output:</p>
           <pre><code>DebugMetadata annotations:

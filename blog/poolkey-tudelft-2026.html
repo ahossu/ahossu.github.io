@@ -206,7 +206,7 @@ ZwOpenKey
 ZwQueryValueKey
 memset
 ntoskrnl.exe</code></pre>
-          <p>Two format strings, one for each outcome, and a bare <code>TUDCTF{</code> next to them. The last elided block hides two short printable runs of ciphertext, 8 and 4 characters long — the key, <code>0x36</code> as it turns out, leaves many bytes printable. The earlier ones hide the DOS stub, the section names and opcode noise.</p>
+          <p>Two format strings, one for each outcome, and a bare <code>TUDCTF{</code> next to them. The last elided block hides two short printable runs of ciphertext, 8 and 4 characters long — XOR with the key (<code>0x36</code>, derived in Step 2) keeps many of the bytes printable. The earlier ones hide the DOS stub, the section names and opcode noise.</p>
           <p>The UTF-16 pass, <code>strings -a -el</code>, adds <code>\Registry\Machine\SOFTWARE\TUDCTF</code>. The value name, <code>Key</code>, is only three characters and falls below the default minimum length of four.</p>
         </section>
 
@@ -319,7 +319,7 @@ REG_SZ "6"              PoolKey: wrong key, the orders stay sealed</code></pre>
           <div class="note">
             Speakeasy has three quirks here. Registry values supplied through its config file crash its <code>ZwQueryValueKey</code> handler, and so does a <code>REG_DWORD</code> added through its own registry API, so the value was injected from the harness as raw bytes. A missing key crashes its <code>ZwOpenKey</code> instead of returning a failure status, so for that row its key lookup was patched to return handle 0, and the handler then returns <code>STATUS_INVALID_HANDLE</code>. And its <code>RtlCompareMemory</code> returns the wrong count on a mismatch, which does not change the branch here.
           </div>
-          <p>A pool scan after load finds no plaintext either. Both print paths zero all <code>0x100</code> bytes before <code>ExFreePoolWithTag</code>, so a block still tagged <code>HERE</code> — the search the driver's name invites — holds no message, only whatever the allocator writes into it after the free.</p>
+          <p>A pool scan after load finds no plaintext. Both print paths zero all <code>0x100</code> bytes before <code>ExFreePoolWithTag</code>, so a block still tagged <code>HERE</code> — the search the driver's name invites — holds no message, only whatever the allocator writes into it after the free.</p>
         </section>
 
       </article>
