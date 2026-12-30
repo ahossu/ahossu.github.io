@@ -248,8 +248,8 @@ print(rc4(key, enc).decode())  # -> "telemetry-svc.invalid"</code></pre>
           <p>C2 domain: <strong>telemetry-svc.invalid</strong></p>
           <pre><code>import hashlib
 print(hashlib.sha256(b"telemetry-svc.invalid").hexdigest())
-# -> 2e277e17153ea7ba9ef9a580523b6d10c87ac31e3d64aaff2a239f1027655fba</code></pre>
-          <p><strong>FLAG 1 = <code>CTF{2e277e17153ea7ba9ef9a580523b6d10c87ac31e3d64aaff2a239f1027655fba}</code></strong></p>
+# -> &lt;64 hex chars&gt;</code></pre>
+          <p><strong>FLAG 1 = <code>CTF{&lt;64 hex chars&gt;}</code></strong></p>
           <div class="note">
             The same 8-byte key appears in the PAM module — both binaries were almost certainly built by the same actor from a shared codebase. Spotting that match is a useful cross-check before you start Stage 2.
           </div>
@@ -294,8 +294,8 @@ print(rc4(key, enc_pass).decode())  # -> "Wr41thK3y_2024"</code></pre>
           <p>Master password: <strong>Wr41thK3y_2024</strong></p>
           <pre><code>import hashlib
 print(hashlib.sha256(b"Wr41thK3y_2024").hexdigest())
-# -> e594987b789745aec646eb15b004df670c09f9f7bff75ae4841fa08198f0f81d</code></pre>
-          <p><strong>FLAG 2 = <code>CTF{e594987b789745aec646eb15b004df670c09f9f7bff75ae4841fa08198f0f81d}</code></strong></p>
+# -> &lt;64 hex chars&gt;</code></pre>
+          <p><strong>FLAG 2 = <code>CTF{&lt;64 hex chars&gt;}</code></strong></p>
           <div class="note">
             Any SSH login attempt with <code>Wr41thK3y_2024</code> succeeds regardless of the actual user's password — PAM returns success before <code>pam_unix.so</code> ever gets involved. The normal user can still log in too, the stack just continues to <code>common-auth</code> after <code>PAM_IGNORE</code>.
           </div>
@@ -338,8 +338,8 @@ print(decoded.decode())  # -> "devops:D3v0ps_Pr0d_2024!"</code></pre>
           <p>Stolen credential: <strong>devops:D3v0ps_Pr0d_2024!</strong></p>
           <pre><code>import hashlib
 print(hashlib.sha256(b"devops:D3v0ps_Pr0d_2024!").hexdigest())
-# -> 143ab34167e193d666e56dcfc971373bbb2f80a3b0e54ed7bf12ff6e1e5af094</code></pre>
-          <p><strong>FLAG 3 = <code>CTF{143ab34167e193d666e56dcfc971373bbb2f80a3b0e54ed7bf12ff6e1e5af094}</code></strong></p>
+# -> &lt;64 hex chars&gt;</code></pre>
+          <p><strong>FLAG 3 = <code>CTF{&lt;64 hex chars&gt;}</code></strong></p>
           <div class="note">
             The <code>.invalid</code> TLD means no upstream resolver will ever forward the query — each label is just collected server-side by whoever runs the authoritative NS for the C2 domain.
           </div>
